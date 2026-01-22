@@ -5,6 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
 import { AdminModule } from './admin/admin.module';
 import { PublicModule } from './public/public.module';
+import { AuditModule } from './audit/audit.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { PublicModule } from './public/public.module';
     AuthModule,
     AdminModule,
     PublicModule,
+    AuditModule,
   ],
   controllers: [AppController],
   providers: [AppService],

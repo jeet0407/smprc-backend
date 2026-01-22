@@ -14,9 +14,10 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CreateStudentHeadDto } from './dto/create-student-head.dto';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
 import { CreateClubDto } from './dto/create-club.dto';
+import { UserRole } from '@prisma/client/wasm';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('SUPER_ADMIN')
+@Roles(UserRole.SUPER_ADMIN)
 @Controller('admin')
 export class AdminController {
   constructor(private admin: AdminService) {}
