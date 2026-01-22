@@ -11,27 +11,46 @@ export class AdminService {
     private audit: AuditService,
   ) {}
 
-  async createClub(name: string, adminId: string) {
+  async createClub(
+    name: string,
+    email: string,
+    password: string,
+    adminId: string,
+  ) {
     try {
-      const club = await this.prisma.club.create({
-        data: { name },
+      const result = await this.prisma.$transaction(async (tx) => {
+        const club = await tx.club.create({
+          data: { name, email },
+        });
+
+        await tx.user.create({
+          data: {
+            name: `${name} Club`,
+            email,
+            passwordHash: await bcrypt.hash(password, 10),
+            role: UserRole.STUDENT_HEAD,
+            clubId: club.id,
+          },
+        });
+
+        await this.audit.log({
+          userId: adminId,
+          action: AuditAction.CREATED,
+          meta: {
+            entity: 'CLUB',
+            clubId: club.id,
+            clubName: club.name,
+          },
+        });
+
+        return club;
       });
 
-      await this.audit.log({
-        userId: adminId,
-        action: AuditAction.CREATED,
-        meta: {
-          entity: 'CLUB',
-          clubId: club.id,
-          clubName: club.name,
-        },
-      });
-
-      return club;
+      return result;
     } catch (err: unknown) {
       const error = err as { code?: string };
       if (error?.code === 'P2002') {
-        throw new ConflictException('A club with this name already exists');
+        throw new ConflictException('Club or email already exists');
       }
       throw err;
     }
@@ -52,7 +71,6 @@ export class AdminService {
         data: {
           name,
           email,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
           passwordHash: await bcrypt.hash(password, 10),
           role: UserRole.FACULTY,
         },
@@ -69,46 +87,6 @@ export class AdminService {
       });
 
       return faculty;
-    } catch (err) {
-      const error = err as { code?: string };
-      if (error?.code === 'P2002') {
-        throw new ConflictException('A user with this email already exists');
-      }
-      throw err;
-    }
-  }
-
-  async createStudentHead(
-    name: string,
-    email: string,
-    password: string,
-    clubId: string,
-    adminId: string,
-  ) {
-    try {
-      const studentHead = await this.prisma.user.create({
-        data: {
-          name,
-          email,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-          passwordHash: await bcrypt.hash(password, 10),
-          role: UserRole.STUDENT_HEAD,
-          studentClubId: clubId,
-        },
-      });
-
-      await this.audit.log({
-        userId: adminId,
-        action: AuditAction.CREATED,
-        meta: {
-          entity: 'USER',
-          role: 'STUDENT_HEAD',
-          createdUserId: studentHead.id,
-          clubId,
-        },
-      });
-
-      return studentHead;
     } catch (err) {
       const error = err as { code?: string };
       if (error?.code === 'P2002') {

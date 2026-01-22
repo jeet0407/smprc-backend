@@ -55,14 +55,15 @@ model User {
   role          UserRole
   isActive      Boolean  @default(true)
 
-  signatureUrl  String?  // only for faculty
+  // only for faculty
+  signatureUrl  String?
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  // relations
-  studentClub   Club?    @relation(fields: [studentClubId], references: [id])
-  studentClubId String?
+  // CLUB LOGIN (STUDENT_HEAD)
+  club          Club?    @relation("ClubLogin", fields: [clubId], references: [id])
+  clubId        String?  @unique
 
   createdDocs   Document[]           @relation("CreatedBy")
   flowSteps     DocumentFlowStep[]   @relation("FacultySteps")
@@ -73,12 +74,16 @@ model User {
 model Club {
   id        String   @id @default(uuid())
   name      String
+  email     String   @unique // official club email used for login
 
-  studentHeads User[]
-  documents    Document[]
+  // one-to-one back-reference to login user
+  loginUser User?    @relation("ClubLogin")
+
+  documents Document[]
 
   createdAt DateTime @default(now())
 }
+
 
 model Document {
   id           String         @id @default(uuid())
