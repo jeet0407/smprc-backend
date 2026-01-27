@@ -17,8 +17,12 @@ export class AdminService {
     password: string,
     adminId: string,
   ) {
+    // HASH PASSWORD OUTSIDE TRANSACTION
+    const passwordHash = await bcrypt.hash(password, 10);
+
     try {
-      const result = await this.prisma.$transaction(async (tx) => {
+      // TRANSACTION
+      const club = await this.prisma.$transaction(async (tx) => {
         const club = await tx.club.create({
           data: { name, email },
         });
@@ -27,26 +31,27 @@ export class AdminService {
           data: {
             name: `${name} Club`,
             email,
-            passwordHash: await bcrypt.hash(password, 10),
+            passwordHash, // already hashed
             role: UserRole.STUDENT_HEAD,
             clubId: club.id,
-          },
-        });
-
-        await this.audit.log({
-          userId: adminId,
-          action: AuditAction.CREATED,
-          meta: {
-            entity: 'CLUB',
-            clubId: club.id,
-            clubName: club.name,
           },
         });
 
         return club;
       });
 
-      return result;
+      // AUDIT LOG OUTSIDE TRANSACTION
+      await this.audit.log({
+        userId: adminId,
+        action: AuditAction.CREATED,
+        meta: {
+          entity: 'CLUB',
+          clubId: club.id,
+          clubName: club.name,
+        },
+      });
+
+      return club;
     } catch (err: unknown) {
       const error = err as { code?: string };
       if (error?.code === 'P2002') {
@@ -56,8 +61,38 @@ export class AdminService {
     }
   }
 
-  getClubs() {
-    return this.prisma.club.findMany();
+  getClubs(limit: number, offset: number) {
+    return this.prisma.club.findMany({
+      take: limit,
+      skip: offset,
+    });
+  }
+
+  getFaculty(limit: number, offset: number) {
+    return this.prisma.user.findMany({
+      where: { role: UserRole.FACULTY },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      skip: offset,
+    });
+  }
+
+  getStudentHeads(limit: number, offset: number) {
+    return this.prisma.user.findMany({
+      where: { role: UserRole.STUDENT_HEAD },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      skip: offset,
+      include: {
+        club: {
+          select: {
+            id: true,
+            name: true,
+            isActive: true,
+          },
+        },
+      },
+    });
   }
 
   async createFaculty(
@@ -66,12 +101,15 @@ export class AdminService {
     password: string,
     adminId: string,
   ) {
+    // hash outside
+    const passwordHash = await bcrypt.hash(password, 10);
+
     try {
       const faculty = await this.prisma.user.create({
         data: {
           name,
           email,
-          passwordHash: await bcrypt.hash(password, 10),
+          passwordHash,
           role: UserRole.FACULTY,
         },
       });
@@ -87,7 +125,7 @@ export class AdminService {
       });
 
       return faculty;
-    } catch (err) {
+    } catch (err: unknown) {
       const error = err as { code?: string };
       if (error?.code === 'P2002') {
         throw new ConflictException('A user with this email already exists');
@@ -98,5 +136,85 @@ export class AdminService {
 
   async getAudits(limit: number, offset: number) {
     return this.audit.getAll(limit, offset);
+  }
+
+  async activateClub(clubId: string, adminId: string) {
+    const club = await this.prisma.club.update({
+      where: { id: clubId },
+      data: { isActive: true },
+    });
+
+    await this.audit.log({
+      userId: adminId,
+      action: AuditAction.CREATED,
+      meta: {
+        entity: 'CLUB_ACTIVATION',
+        clubId: club.id,
+        clubName: club.name,
+        activated: true,
+      },
+    });
+
+    return club;
+  }
+
+  async deactivateClub(clubId: string, adminId: string) {
+    const club = await this.prisma.club.update({
+      where: { id: clubId },
+      data: { isActive: false },
+    });
+
+    await this.audit.log({
+      userId: adminId,
+      action: AuditAction.CREATED,
+      meta: {
+        entity: 'CLUB_DEACTIVATION',
+        clubId: club.id,
+        clubName: club.name,
+        activated: false,
+      },
+    });
+
+    return club;
+  }
+
+  async activateFaculty(facultyId: string, adminId: string) {
+    const faculty = await this.prisma.user.update({
+      where: { id: facultyId },
+      data: { isActive: true },
+    });
+
+    await this.audit.log({
+      userId: adminId,
+      action: AuditAction.CREATED,
+      meta: {
+        entity: 'FACULTY_ACTIVATION',
+        facultyId: faculty.id,
+        facultyName: faculty.name,
+        activated: true,
+      },
+    });
+
+    return faculty;
+  }
+
+  async deactivateFaculty(facultyId: string, adminId: string) {
+    const faculty = await this.prisma.user.update({
+      where: { id: facultyId },
+      data: { isActive: false },
+    });
+
+    await this.audit.log({
+      userId: adminId,
+      action: AuditAction.CREATED,
+      meta: {
+        entity: 'FACULTY_DEACTIVATION',
+        facultyId: faculty.id,
+        facultyName: faculty.name,
+        activated: false,
+      },
+    });
+
+    return faculty;
   }
 }

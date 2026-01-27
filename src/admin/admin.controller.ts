@@ -6,6 +6,8 @@ import {
   Req,
   Get,
   Query,
+  Patch,
+  Param,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { JwtAuthGuard } from '../common/guards/jwt.guard';
@@ -32,8 +34,8 @@ export class AdminController {
   }
 
   @Get('clubs')
-  getClubs() {
-    return this.admin.getClubs();
+  getClubs(@Query('limit') limit = '10', @Query('offset') offset = '0') {
+    return this.admin.getClubs(Math.min(Number(limit), 100), Number(offset));
   }
 
   @Post('faculty')
@@ -46,8 +48,44 @@ export class AdminController {
     );
   }
 
+  @Get('faculty')
+  getFaculty(@Query('limit') limit = '10', @Query('offset') offset = '0') {
+    return this.admin.getFaculty(Math.min(Number(limit), 100), Number(offset));
+  }
+
+  @Get('student-heads')
+  getStudentHeads(@Query('limit') limit = '10', @Query('offset') offset = '0') {
+    return this.admin.getStudentHeads(
+      Math.min(Number(limit), 100),
+      Number(offset),
+    );
+  }
+
   @Get('audits')
   getAudits(@Query('limit') limit = '20', @Query('offset') offset = '0') {
     return this.admin.getAudits(Math.min(Number(limit), 100), Number(offset));
+  }
+
+  @Patch('clubs/:id/activate')
+  activateClub(@Param('id') clubId: string, @Req() req: Express.Request) {
+    return this.admin.activateClub(clubId, req.user!.id);
+  }
+
+  @Patch('clubs/:id/deactivate')
+  deactivateClub(@Param('id') clubId: string, @Req() req: Express.Request) {
+    return this.admin.deactivateClub(clubId, req.user!.id);
+  }
+
+  @Patch('faculty/:id/activate')
+  activateFaculty(@Param('id') facultyId: string, @Req() req: Express.Request) {
+    return this.admin.activateFaculty(facultyId, req.user!.id);
+  }
+
+  @Patch('faculty/:id/deactivate')
+  deactivateFaculty(
+    @Param('id') facultyId: string,
+    @Req() req: Express.Request,
+  ) {
+    return this.admin.deactivateFaculty(facultyId, req.user!.id);
   }
 }

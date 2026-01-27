@@ -75,12 +75,11 @@ model Club {
   id        String   @id @default(uuid())
   name      String
   email     String   @unique // official club email used for login
+  isActive  Boolean  @default(true) 
 
   // one-to-one back-reference to login user
   loginUser User?    @relation("ClubLogin")
-
   documents Document[]
-
   createdAt DateTime @default(now())
 }
 
@@ -89,7 +88,7 @@ model Document {
   id           String         @id @default(uuid())
   title        String
   clubId       String
-  createdById String
+  createdById  String
 
   status       DocumentStatus @default(DRAFT)
   currentStep Int            @default(1)

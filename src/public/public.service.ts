@@ -23,7 +23,7 @@ export class PublicService {
       where: {
         isActive: true,
         role: {
-          in: [UserRole.FACULTY, UserRole.SUPER_ADMIN],
+          in: [UserRole.FACULTY], //super admin is not shown in public
         },
       },
       select: {

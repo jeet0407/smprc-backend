@@ -26,10 +26,20 @@ export class AuthService {
   ) {
     const user = await this.prisma.user.findUnique({
       where: { email },
+      include: { club: true },
     });
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid credentials');
+    }
+
+    // Check if club is active for STUDENT_HEAD users
+    if (
+      user.role === UserRole.STUDENT_HEAD &&
+      user.club &&
+      !user.club.isActive
+    ) {
+      throw new UnauthorizedException('Club account is deactivated');
     }
 
     const passwordHash: string = user.passwordHash;
