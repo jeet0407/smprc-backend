@@ -39,13 +39,32 @@ enum SlotType {
 }
 
 enum AuditAction {
+  // Document lifecycle
   CREATED
   SUBMITTED
   APPROVED
   REJECTED
   SKIPPED_ON_LEAVE
   FILLED_FINANCIAL_TABLE
+
+  // Club lifecycle
+  CLUB_CREATED
+  CLUB_ACTIVATED
+  CLUB_DEACTIVATED
+  CLUB_UPDATED
+
+  // Faculty lifecycle
+  FACULTY_CREATED
+  FACULTY_ACTIVATED
+  FACULTY_DEACTIVATED
+  FACULTY_UPDATED
+
+  // Auth / security
+  LOGIN_SUCCESS //unused
+  LOGIN_FAILED //unused
+  ACCESS_DENIED //unused
 }
+
 
 model User {
   id            String   @id @default(uuid())

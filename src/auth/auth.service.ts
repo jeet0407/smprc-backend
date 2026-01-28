@@ -28,11 +28,12 @@ export class AuthService {
       where: { email },
     });
 
+    // ❌ User not found or inactive
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // 🔒 Block deactivated club accounts at login
+    // ❌ Club deactivated
     if (user.role === UserRole.STUDENT_HEAD && user.clubId) {
       const club = await this.prisma.club.findUnique({
         where: { id: user.clubId },
@@ -40,16 +41,19 @@ export class AuthService {
       });
 
       if (!club?.isActive) {
-        throw new ForbiddenException('Club account is deactivated');
+        // hide real reason from attacker
+        throw new UnauthorizedException('Invalid credentials');
       }
     }
 
+    // ❌ Password mismatch
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    // ❌ Wrong login type
     if (loginType === 'STUDENT_HEAD' && user.role !== UserRole.STUDENT_HEAD) {
       throw new ForbiddenException('Access denied');
     }
@@ -58,6 +62,7 @@ export class AuthService {
       throw new ForbiddenException('Access denied');
     }
 
+    // ✅ LOGIN SUCCESS
     const token = this.jwt.sign({
       sub: user.id,
       role: user.role,

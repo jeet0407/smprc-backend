@@ -1,7 +1,8 @@
 import {
   Injectable,
   ExecutionContext,
-  ForbiddenException,
+  // ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -29,7 +30,8 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       });
 
       if (!club?.isActive) {
-        throw new ForbiddenException('Club account is deactivated');
+        // throw new ForbiddenException('Club account is deactivated');
+        throw new UnauthorizedException('Invalid credentials'); // hiding so attackers don't know pass if club is deactivated
       }
     }
 

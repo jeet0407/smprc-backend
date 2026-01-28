@@ -18,7 +18,7 @@ export class AdminService {
     adminId: string,
   ) {
     // HASH PASSWORD OUTSIDE TRANSACTION
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, 12);
 
     try {
       // TRANSACTION
@@ -43,11 +43,11 @@ export class AdminService {
       // AUDIT LOG OUTSIDE TRANSACTION
       await this.audit.log({
         userId: adminId,
-        action: AuditAction.CREATED,
+        action: AuditAction.CLUB_CREATED,
         meta: {
-          entity: 'CLUB',
           clubId: club.id,
           clubName: club.name,
+          clubEmail: club.email,
         },
       });
 
@@ -103,7 +103,7 @@ export class AdminService {
     adminId: string,
   ) {
     // hash outside
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, 12);
 
     try {
       const faculty = await this.prisma.user.create({
@@ -117,11 +117,11 @@ export class AdminService {
 
       await this.audit.log({
         userId: adminId,
-        action: AuditAction.CREATED,
+        action: AuditAction.FACULTY_CREATED,
         meta: {
-          entity: 'USER',
-          role: 'FACULTY',
-          createdUserId: faculty.id,
+          facultyId: faculty.id,
+          facultyName: faculty.name,
+          email: faculty.email,
         },
       });
 
@@ -147,12 +147,11 @@ export class AdminService {
 
     await this.audit.log({
       userId: adminId,
-      action: AuditAction.CREATED,
+      action: AuditAction.CLUB_ACTIVATED,
       meta: {
-        entity: 'CLUB_ACTIVATION',
         clubId: club.id,
         clubName: club.name,
-        activated: true,
+        clubEmail: club.email,
       },
     });
 
@@ -167,12 +166,11 @@ export class AdminService {
 
     await this.audit.log({
       userId: adminId,
-      action: AuditAction.CREATED,
+      action: AuditAction.CLUB_DEACTIVATED,
       meta: {
-        entity: 'CLUB_DEACTIVATION',
         clubId: club.id,
         clubName: club.name,
-        activated: false,
+        clubEmail: club.email,
       },
     });
 
@@ -187,12 +185,11 @@ export class AdminService {
 
     await this.audit.log({
       userId: adminId,
-      action: AuditAction.CREATED,
+      action: AuditAction.FACULTY_ACTIVATED,
       meta: {
-        entity: 'FACULTY_ACTIVATION',
         facultyId: faculty.id,
         facultyName: faculty.name,
-        activated: true,
+        email: faculty.email,
       },
     });
 
@@ -207,12 +204,11 @@ export class AdminService {
 
     await this.audit.log({
       userId: adminId,
-      action: AuditAction.CREATED,
+      action: AuditAction.FACULTY_DEACTIVATED,
       meta: {
-        entity: 'FACULTY_DEACTIVATION',
         facultyId: faculty.id,
         facultyName: faculty.name,
-        activated: false,
+        email: faculty.email,
       },
     });
 
