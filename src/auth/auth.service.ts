@@ -26,29 +26,25 @@ export class AuthService {
   ) {
     const user = await this.prisma.user.findUnique({
       where: { email },
-      include: { club: true },
     });
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // Check if club is active for STUDENT_HEAD users
-    if (
-      user.role === UserRole.STUDENT_HEAD &&
-      user.club &&
-      !user.club.isActive
-    ) {
-      throw new UnauthorizedException('Club account is deactivated');
+    // 🔒 Block deactivated club accounts at login
+    if (user.role === UserRole.STUDENT_HEAD && user.clubId) {
+      const club = await this.prisma.club.findUnique({
+        where: { id: user.clubId },
+        select: { isActive: true },
+      });
+
+      if (!club?.isActive) {
+        throw new ForbiddenException('Club account is deactivated');
+      }
     }
 
-    const passwordHash: string = user.passwordHash;
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-    const isPasswordValid: boolean = await bcrypt.compare(
-      password,
-      passwordHash,
-    );
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid credentials');
@@ -62,9 +58,10 @@ export class AuthService {
       throw new ForbiddenException('Access denied');
     }
 
-    const token: string = this.jwt.sign({
+    const token = this.jwt.sign({
       sub: user.id,
       role: user.role,
+      clubId: user.clubId ?? null,
     });
 
     return { token };

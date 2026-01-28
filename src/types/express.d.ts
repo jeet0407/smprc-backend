@@ -6,6 +6,7 @@ declare global {
     interface User {
       id: string;
       role: UserRole;
+      clubId?: string | null;
     }
 
     interface Request {

@@ -1,11 +1,12 @@
 import {
   Injectable,
   ExecutionContext,
-  UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UserRole } from '@prisma/client';
+import { Request } from 'express';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -14,24 +15,21 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const canActivate = await super.canActivate(context);
+    const canActivate = (await super.canActivate(context)) as boolean;
+    if (!canActivate) return false;
 
-    if (!canActivate) {
-      return false;
-    }
-
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<Request>();
     const user = request.user;
 
-    // Check club active status for STUDENT_HEAD users
-    if (user?.role === UserRole.STUDENT_HEAD && user?.id) {
-      const dbUser = await this.prisma.user.findUnique({
-        where: { id: user.id },
-        include: { club: true },
+    // 🔒 Enforce club active status for STUDENT_HEAD
+    if (user?.role === UserRole.STUDENT_HEAD && user.clubId) {
+      const club = await this.prisma.club.findUnique({
+        where: { id: user.clubId },
+        select: { isActive: true },
       });
 
-      if (dbUser?.club && !dbUser.club.isActive) {
-        throw new UnauthorizedException('Club account is deactivated');
+      if (!club?.isActive) {
+        throw new ForbiddenException('Club account is deactivated');
       }
     }
 

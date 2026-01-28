@@ -63,6 +63,7 @@ export class AdminService {
 
   getClubs(limit: number, offset: number) {
     return this.prisma.club.findMany({
+      orderBy: { createdAt: 'desc' },
       take: limit,
       skip: offset,
     });
