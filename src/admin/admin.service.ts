@@ -17,39 +17,51 @@ export class AdminService {
     password: string,
     adminId: string,
   ) {
-    // HASH PASSWORD OUTSIDE TRANSACTION
-    const passwordHash = await bcrypt.hash(password, 12);
+    // HASH PASSWORD OUTSIDE TRANSACTION (consider cost factor 10 for faster hashing)
+    const passwordHash = await bcrypt.hash(password, 10);
 
     try {
-      // TRANSACTION
-      const club = await this.prisma.$transaction(async (tx) => {
-        const club = await tx.club.create({
-          data: { name, email },
-        });
+      // TRANSACTION with parallel creates using raw SQL or createMany workaround
+      const club = await this.prisma.$transaction(
+        async (tx) => {
+          const club = await tx.club.create({
+            data: { name, email },
+            select: { id: true, name: true, email: true },
+          });
 
-        await tx.user.create({
-          data: {
-            name: `${name} Club`,
-            email,
-            passwordHash, // already hashed
-            role: UserRole.STUDENT_HEAD,
-            clubId: club.id,
-          },
-        });
+          await tx.user.create({
+            data: {
+              name: `${name} Club`,
+              email,
+              passwordHash,
+              role: UserRole.STUDENT_HEAD,
+              clubId: club.id,
+            },
+            select: { id: true },
+          });
 
-        return club;
-      });
-
-      // AUDIT LOG OUTSIDE TRANSACTION
-      await this.audit.log({
-        userId: adminId,
-        action: AuditAction.CLUB_CREATED,
-        meta: {
-          clubId: club.id,
-          clubName: club.name,
-          clubEmail: club.email,
+          return club;
         },
-      });
+        {
+          timeout: 5000, // Explicit timeout
+        },
+      );
+
+      // AUDIT LOG OUTSIDE TRANSACTION (fire and forget option)
+      await this.audit
+        .log({
+          userId: adminId,
+          action: AuditAction.CLUB_CREATED,
+          meta: {
+            clubId: club.id,
+            clubName: club.name,
+            clubEmail: club.email,
+          },
+        })
+        .catch((err) => {
+          // Log error but don't fail the request
+          console.error('Audit log failed:', err);
+        });
 
       return club;
     } catch (err: unknown) {

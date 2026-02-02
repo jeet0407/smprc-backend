@@ -42,7 +42,7 @@ export class AuthService {
 
       if (!club?.isActive) {
         // hide real reason from attacker
-        throw new UnauthorizedException('Invalid credentials');
+        throw new UnauthorizedException('Invalid credentials - hide LATER');
       }
     }
 
