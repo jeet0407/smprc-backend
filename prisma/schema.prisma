@@ -94,14 +94,18 @@ model Club {
   id        String   @id @default(uuid())
   name      String
   email     String   @unique // official club email used for login
-  isActive  Boolean  @default(true) 
+  isActive  Boolean  @default(true)
+
+  sponsorBudget        Decimal @default(0.0) // money from sponsors
+  allocatedBudget      Decimal @default(0.0) // allocated by dean - SWO
+  totalSpent           Decimal @default(0.0) // approved + released amounts
 
   // one-to-one back-reference to login user
   loginUser User?    @relation("ClubLogin")
+
   documents Document[]
   createdAt DateTime @default(now())
 }
-
 
 model Document {
   id           String         @id @default(uuid())

@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "Club" ADD COLUMN     "allocatedBudget" DECIMAL(65,30) NOT NULL DEFAULT 0.0,
+ADD COLUMN     "sponsorBudget" DECIMAL(65,30) NOT NULL DEFAULT 0.0,
+ADD COLUMN     "totalSpent" DECIMAL(65,30) NOT NULL DEFAULT 0.0;
