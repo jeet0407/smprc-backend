@@ -5,12 +5,11 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtStrategy } from './jwt.strategy';
-import { AuditModule } from 'src/audit/audit.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
     ConfigModule,
-
     AuditModule,
 
     JwtModule.registerAsync({
@@ -31,5 +30,6 @@ import { AuditModule } from 'src/audit/audit.module';
   ],
   providers: [AuthService, PrismaService, JwtStrategy],
   controllers: [AuthController],
+  exports: [AuthService],
 })
 export class AuthModule {}

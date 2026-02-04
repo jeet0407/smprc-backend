@@ -1,69 +1,72 @@
 import { Injectable, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import * as bcrypt from 'bcrypt';
 import { AuditAction, UserRole } from '@prisma/client';
 import { AuditService } from 'src/audit/audit.service';
+import { AuthService } from 'src/auth/auth.service';
+import { randomBytes } from 'crypto';
+import * as bcrypt from 'bcrypt';
 
 @Injectable()
 export class AdminService {
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
+    private authService: AuthService,
   ) {}
 
-  async createClub(
-    name: string,
-    email: string,
-    password: string,
-    adminId: string,
-  ) {
-    // HASH PASSWORD OUTSIDE TRANSACTION (consider cost factor 10 for faster hashing)
-    const passwordHash = await bcrypt.hash(password, 10);
+  async createClub(name: string, email: string, adminId: string) {
+    const randomPassword = randomBytes(32).toString('hex');
+    const passwordHash = await bcrypt.hash(randomPassword, 10);
 
     try {
-      // TRANSACTION with parallel creates using raw SQL or createMany workaround
-      const club = await this.prisma.$transaction(
+      const result = await this.prisma.$transaction(
         async (tx) => {
           const club = await tx.club.create({
             data: { name, email },
             select: { id: true, name: true, email: true },
           });
 
-          await tx.user.create({
+          const user = await tx.user.create({
             data: {
               name: `${name} Club`,
               email,
               passwordHash,
               role: UserRole.STUDENT_HEAD,
               clubId: club.id,
+              mustResetPassword: true,
             },
-            select: { id: true },
+            select: { id: true, name: true, email: true },
           });
 
-          return club;
+          return { club, user };
         },
-        {
-          timeout: 5000, // Explicit timeout
-        },
+        { timeout: 5000 },
       );
 
-      // AUDIT LOG OUTSIDE TRANSACTION (fire and forget option)
-      await this.audit
+      // Send welcome email with password reset link (fire and forget)
+      this.authService
+        .createPasswordResetToken(
+          result.user.id,
+          result.user.email,
+          result.user.name,
+          'NEW_USER',
+        )
+        .catch((err) => console.error('Failed to send welcome email:', err));
+
+      // Audit log (fire and forget)
+      this.audit
         .log({
           userId: adminId,
           action: AuditAction.CLUB_CREATED,
           meta: {
-            clubId: club.id,
-            clubName: club.name,
-            clubEmail: club.email,
+            clubId: result.club.id,
+            clubName: result.club.name,
+            clubEmail: result.club.email,
           },
         })
-        .catch((err) => {
-          // Log error but don't fail the request
-          console.error('Audit log failed:', err);
-        });
+        .catch((err) => console.error('Audit log failed:', err));
 
-      return club;
+      return result.club;
     } catch (err: unknown) {
       const error = err as { code?: string };
       if (error?.code === 'P2002') {
@@ -108,14 +111,9 @@ export class AdminService {
     });
   }
 
-  async createFaculty(
-    name: string,
-    email: string,
-    password: string,
-    adminId: string,
-  ) {
-    // hash outside
-    const passwordHash = await bcrypt.hash(password, 12);
+  async createFaculty(name: string, email: string, adminId: string) {
+    const randomPassword = randomBytes(32).toString('hex');
+    const passwordHash = await bcrypt.hash(randomPassword, 10);
 
     try {
       const faculty = await this.prisma.user.create({
@@ -124,18 +122,33 @@ export class AdminService {
           email,
           passwordHash,
           role: UserRole.FACULTY,
+          mustResetPassword: true,
         },
+        select: { id: true, name: true, email: true },
       });
 
-      await this.audit.log({
-        userId: adminId,
-        action: AuditAction.FACULTY_CREATED,
-        meta: {
-          facultyId: faculty.id,
-          facultyName: faculty.name,
-          email: faculty.email,
-        },
-      });
+      // Send welcome email with password reset link (fire and forget)
+      this.authService
+        .createPasswordResetToken(
+          faculty.id,
+          faculty.email,
+          faculty.name,
+          'NEW_USER',
+        )
+        .catch((err) => console.error('Failed to send welcome email:', err));
+
+      // Audit log (fire and forget)
+      this.audit
+        .log({
+          userId: adminId,
+          action: AuditAction.FACULTY_CREATED,
+          meta: {
+            facultyId: faculty.id,
+            facultyName: faculty.name,
+            email: faculty.email,
+          },
+        })
+        .catch((err) => console.error('Audit log failed:', err));
 
       return faculty;
     } catch (err: unknown) {

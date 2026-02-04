@@ -28,7 +28,7 @@ export class AdminController {
     return this.admin.createClub(
       dto.name,
       dto.email,
-      dto.password,
+      // dto.password,
       req.user!.id,
     );
   }
@@ -43,7 +43,7 @@ export class AdminController {
     return this.admin.createFaculty(
       dto.name,
       dto.email,
-      dto.password,
+      // dto.password,
       req.user!.id,
     );
   }

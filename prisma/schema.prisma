@@ -60,6 +60,8 @@ enum AuditAction {
   FACULTY_UPDATED
 
   // Auth / security
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
   LOGIN_SUCCESS //unused
   LOGIN_FAILED //unused
   ACCESS_DENIED //unused
@@ -67,15 +69,16 @@ enum AuditAction {
 
 
 model User {
-  id            String   @id @default(uuid())
-  name          String
-  email         String   @unique
-  passwordHash  String
-  role          UserRole
-  isActive      Boolean  @default(true)
+  id                    String   @id @default(uuid())
+  name                  String
+  email                 String   @unique
+  passwordHash          String
+  role                  UserRole
+  isActive              Boolean  @default(true)
+  mustResetPassword     Boolean  @default(false)
 
   // only for faculty
-  signatureUrl  String?
+  signatureUrl  String?    
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt

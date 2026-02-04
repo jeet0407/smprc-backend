@@ -1,0 +1,185 @@
+import { Injectable } from '@nestjs/common';
+import { Resend } from 'resend';
+
+export type PasswordResetEmailData = {
+  to: string;
+  name: string;
+  resetLink: string;
+  isNewUser: boolean;
+};
+
+@Injectable()
+export class EmailService {
+  private readonly resend: Resend;
+  private readonly from: string;
+  private readonly frontendUrl: string;
+
+  constructor() {
+    this.resend = new Resend(process.env.RESEND_API_KEY);
+    this.from = process.env.EMAIL_FROM || 'onboarding@resend.dev';
+    this.frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+  }
+
+  async sendPasswordResetEmail(data: PasswordResetEmailData): Promise<boolean> {
+    const { to, name, resetLink, isNewUser } = data;
+
+    const subject = isNewUser
+      ? 'Welcome to Sampark - Set Your Password'
+      : 'Reset Your Password - Sampark';
+
+    const html = isNewUser
+      ? this.getWelcomeEmailTemplate(name, resetLink)
+      : this.getForgotPasswordTemplate(name, resetLink);
+
+    try {
+      const { error } = await this.resend.emails.send({
+        from: `Sampark <${this.from}>`,
+        to,
+        subject,
+        html,
+      });
+
+      if (error) {
+        console.error('Email send error:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Email service error:', error);
+      return false;
+    }
+  }
+
+  private getWelcomeEmailTemplate(name: string, resetLink: string): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome to Sampark</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <!-- Header -->
+      <div style="background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Welcome to Sampark</h1>
+        <p style="color: #e0e7ff; margin: 10px 0 0 0; font-size: 16px;">Your account has been created</p>
+      </div>
+      
+      <!-- Content -->
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${name}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Your account has been created by the administrator. To get started, please set your password by clicking the button below:
+        </p>
+        
+        <div style="text-align: center; margin: 35px 0;">
+          <a href="${resetLink}" style="display: inline-block; background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);">
+            Set Your Password
+          </a>
+        </div>
+        
+        <p style="color: #6b7280; font-size: 14px; line-height: 1.6; margin: 0 0 15px 0;">
+          Or copy and paste this link in your browser:
+        </p>
+        <p style="color: #3b82f6; font-size: 14px; word-break: break-all; background-color: #f3f4f6; padding: 12px; border-radius: 6px; margin: 0 0 25px 0;">
+          ${resetLink}
+        </p>
+        
+        <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
+          <p style="color: #92400e; font-size: 14px; margin: 0;">
+            <strong>⚠️ Important:</strong> This link will expire in 24 hours.
+          </p>
+        </div>
+      </div>
+      
+      <!-- Footer -->
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          If you didn't expect this email, please contact your administrator.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          © ${new Date().getFullYear()} Sampark. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+
+  private getForgotPasswordTemplate(name: string, resetLink: string): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reset Your Password</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <!-- Header -->
+      <div style="background: linear-gradient(135deg, #ef4444 0%, #f97316 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Password Reset</h1>
+        <p style="color: #fee2e2; margin: 10px 0 0 0; font-size: 16px;">Sampark Account Recovery</p>
+      </div>
+      
+      <!-- Content -->
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${name}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          We received a request to reset your password. Click the button below to create a new password:
+        </p>
+        
+        <div style="text-align: center; margin: 35px 0;">
+          <a href="${resetLink}" style="display: inline-block; background: linear-gradient(135deg, #ef4444 0%, #f97316 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(239, 68, 68, 0.4);">
+            Reset Password
+          </a>
+        </div>
+        
+        <p style="color: #6b7280; font-size: 14px; line-height: 1.6; margin: 0 0 15px 0;">
+          Or copy and paste this link in your browser:
+        </p>
+        <p style="color: #3b82f6; font-size: 14px; word-break: break-all; background-color: #f3f4f6; padding: 12px; border-radius: 6px; margin: 0 0 25px 0;">
+          ${resetLink}
+        </p>
+        
+        <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
+          <p style="color: #92400e; font-size: 14px; margin: 0;">
+            <strong>⚠️ Important:</strong> This link will expire in 1 hour.
+          </p>
+        </div>
+        
+        <div style="background-color: #f3f4f6; padding: 15px; border-radius: 8px;">
+          <p style="color: #6b7280; font-size: 14px; margin: 0;">
+            🔒 If you didn't request this password reset, you can safely ignore this email. Your password will remain unchanged.
+          </p>
+        </div>
+      </div>
+      
+      <!-- Footer -->
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          This is an automated message from Sampark.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          © ${new Date().getFullYear()} Sampark. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+}

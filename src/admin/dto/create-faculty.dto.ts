@@ -9,6 +9,6 @@ export class CreateFacultyDto {
   @IsEmail()
   email: string;
 
-  @MinLength(8)
-  password: string;
+  // @MinLength(8)
+  // password: string;
 }

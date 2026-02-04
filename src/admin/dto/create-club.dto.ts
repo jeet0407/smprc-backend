@@ -8,6 +8,6 @@ export class CreateClubDto {
   @IsEmail()
   email: string;
 
-  @MinLength(8)
-  password: string; //this is for user created for club
+  // @MinLength(8)
+  // password: string; //this is for user created for club
 }
