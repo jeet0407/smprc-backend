@@ -22,7 +22,6 @@ export class RedisService implements OnModuleInit {
   }
 
   async onModuleInit() {
-    // Test Redis connection on startup
     try {
       await this.redis.ping();
       console.log('✅ Redis connected successfully');
@@ -50,17 +49,14 @@ export class RedisService implements OnModuleInit {
       const value = await this.redis.get(key);
       console.log(`✅ Redis GET: ${key} →`, typeof value, value);
 
-      // Upstash might return parsed object or string
       if (value === null || value === undefined) {
         return null;
       }
 
-      // If already a string, return as is
       if (typeof value === 'string') {
         return value;
       }
 
-      // If object (Upstash auto-parsed), stringify it back
       return JSON.stringify(value);
     } catch (error) {
       console.error(`❌ Redis GET failed for ${key}:`, error);
@@ -84,6 +80,39 @@ export class RedisService implements OnModuleInit {
       return result === 1;
     } catch (error) {
       console.error(`❌ Redis EXISTS failed for ${key}:`, error);
+      throw error;
+    }
+  }
+
+  // ============ NEW METHODS FOR IP BLOCKING ============
+
+  async incr(key: string): Promise<number> {
+    try {
+      const result = await this.redis.incr(key);
+      console.log(`✅ Redis INCR: ${key} → ${result}`);
+      return result;
+    } catch (error) {
+      console.error(`❌ Redis INCR failed for ${key}:`, error);
+      throw error;
+    }
+  }
+
+  async expire(key: string, ttlSeconds: number): Promise<void> {
+    try {
+      await this.redis.expire(key, ttlSeconds);
+      console.log(`✅ Redis EXPIRE: ${key} → ${ttlSeconds}s`);
+    } catch (error) {
+      console.error(`❌ Redis EXPIRE failed for ${key}:`, error);
+      throw error;
+    }
+  }
+
+  async ttl(key: string): Promise<number> {
+    try {
+      const result = await this.redis.ttl(key);
+      return result;
+    } catch (error) {
+      console.error(`❌ Redis TTL failed for ${key}:`, error);
       throw error;
     }
   }

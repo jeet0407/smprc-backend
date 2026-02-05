@@ -6,11 +6,13 @@ import { AuthController } from './auth.controller';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtStrategy } from './jwt.strategy';
 import { AuditModule } from '../audit/audit.module';
+import { SecurityModule } from '../security/security.module';
 
 @Module({
   imports: [
     ConfigModule,
     AuditModule,
+    SecurityModule,
 
     JwtModule.registerAsync({
       imports: [ConfigModule],

@@ -6,12 +6,12 @@ import { AuthModule } from './auth/auth.module';
 import { AdminModule } from './admin/admin.module';
 import { PublicModule } from './public/public.module';
 import { AuditModule } from './audit/audit.module';
-// import { PrismaModule } from './prisma/prisma.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { RedisModule } from './redis/redis.module';
 import { EmailModule } from './email/email.module';
 import { PrismaService } from './prisma/prisma.service';
+import { SecurityModule } from './security/security.module';
 
 @Module({
   imports: [
@@ -19,16 +19,17 @@ import { PrismaService } from './prisma/prisma.service';
       isGlobal: true,
     }),
 
+    //100 requests per minute -- global rate limit
     ThrottlerModule.forRoot([
       {
-        ttl: 60000, // milliseconds (60 seconds)
-        limit: 100, // requests per 60sec for all enpoints
+        ttl: 60000,
+        limit: 100,
       },
     ]),
 
     RedisModule,
     EmailModule,
-    // PrismaModule,
+    SecurityModule,
     AuthModule,
     AdminModule,
     PublicModule,

@@ -8,11 +8,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { EmailService } from '../email/email.service';
+import { IpSecurityService } from '../security/ip-security.service';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { AuditAction, UserRole } from '@prisma/client';
-import { AuditService } from 'src/audit/audit.service';
+import { AuditService } from '../audit/audit.service';
 
 function isFacultyRole(role: UserRole): boolean {
   return role === UserRole.FACULTY || role === UserRole.SUPER_ADMIN;
@@ -27,8 +28,8 @@ type PasswordResetTokenData = {
 @Injectable()
 export class AuthService {
   private readonly RESET_TOKEN_PREFIX = 'password-reset:';
-  private readonly NEW_USER_TTL = 24 * 60 * 60; // 24 hours
-  private readonly FORGOT_PASSWORD_TTL = 60 * 60; // 1 hour
+  private readonly NEW_USER_TTL = 12 * 60 * 60; //12 hours
+  private readonly FORGOT_PASSWORD_TTL = 60 * 60; //60 minutes
 
   constructor(
     private prisma: PrismaService,
@@ -36,27 +37,37 @@ export class AuthService {
     private redis: RedisService,
     private email: EmailService,
     private audit: AuditService,
+    private ipSecurity: IpSecurityService,
   ) {}
 
   async login(
     email: string,
     password: string,
     loginType: 'FACULTY' | 'STUDENT_HEAD',
+    ip: string,
   ) {
+    // Step 1: Check if IP is blocked
+    await this.ipSecurity.checkAndThrowIfBlocked(ip);
+
+    // Step 2: Find user
     const user = await this.prisma.user.findUnique({
       where: { email },
     });
 
+    // Step 3: Validate user exists and is active
     if (!user || !user.isActive) {
+      await this.ipSecurity.recordFailedAttempt(ip, email);
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    // Step 4: Check mustResetPassword flag
     if (user.mustResetPassword) {
       throw new ForbiddenException(
         'Please set your password using the link sent to your email',
       );
     }
 
+    // Step 5: Check club status for student heads
     if (user.role === UserRole.STUDENT_HEAD && user.clubId) {
       const club = await this.prisma.club.findUnique({
         where: { id: user.clubId },
@@ -64,34 +75,45 @@ export class AuthService {
       });
 
       if (!club?.isActive) {
-        throw new UnauthorizedException('Invalid credentials - hide later');
+        await this.ipSecurity.recordFailedAttempt(ip, email);
+        throw new UnauthorizedException('Invalid credentials');
       }
     }
 
+    // Step 6: Validate password
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isPasswordValid) {
+      await this.ipSecurity.recordFailedAttempt(ip, email);
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    // Step 7: Check login type matches user role
     if (loginType === 'STUDENT_HEAD' && user.role !== UserRole.STUDENT_HEAD) {
+      await this.ipSecurity.recordFailedAttempt(ip, email);
       throw new ForbiddenException('Access denied');
     }
 
     if (loginType === 'FACULTY' && !isFacultyRole(user.role)) {
+      await this.ipSecurity.recordFailedAttempt(ip, email);
       throw new ForbiddenException('Access denied');
     }
 
+    // Step 8: Login successful - clear failed attempts
+    await this.ipSecurity.clearFailedAttempts(ip);
+
+    // Step 9: Generate token
     const token = this.jwt.sign({
       sub: user.id,
       role: user.role,
       clubId: user.clubId ?? null,
     });
 
+    console.log(`✅ Login successful for ${email} from IP ${ip}`);
+
     return { token };
   }
 
-  // Generate password reset token and send email
   async createPasswordResetToken(
     userId: string,
     email: string,
@@ -120,7 +142,6 @@ export class AuthService {
 
     await this.redis.set(tokenKey, tokenValue, ttl);
 
-    // Verify token was stored
     const storedValue = await this.redis.get(tokenKey);
     console.log('🔍 Verifying token storage:', {
       stored: !!storedValue,
@@ -138,29 +159,25 @@ export class AuthService {
     });
   }
 
-  // Forgot password - request reset link
   async forgotPassword(email: string): Promise<{ message: string }> {
     const user = await this.prisma.user.findUnique({
       where: { email },
       select: { id: true, name: true, email: true, isActive: true, role: true },
     });
 
-    // Always return success message to prevent email enumeration
     const successMessage = {
       message:
-        'If an account with this email exists, a password reset link has been sent. this may take time please wait',
+        'If an account with this email exists, a password reset link has been sent. This may take time, please wait.',
     };
 
     if (!user || !user.isActive) {
       return successMessage;
     }
 
-    // Only allow faculty and student heads to reset password
     if (user.role === UserRole.SUPER_ADMIN) {
       return successMessage;
     }
 
-    //create token and send email
     const emailSent = await this.createPasswordResetToken(
       user.id,
       user.email,
@@ -168,7 +185,6 @@ export class AuthService {
       'FORGOT_PASSWORD',
     );
 
-    // Audit log - Password reset requested
     if (emailSent) {
       this.audit
         .log({
@@ -187,7 +203,6 @@ export class AuthService {
     return successMessage;
   }
 
-  // Reset password using token
   async resetPassword(
     token: string,
     newPassword: string,
@@ -216,21 +231,19 @@ export class AuthService {
     }
 
     if (!user.isActive) {
-      throw new ForbiddenException('user not found - hide later');
+      throw new ForbiddenException('Account is deactivated');
     }
 
-    // Hash new password and update
     const passwordHash = await bcrypt.hash(newPassword, 10);
 
     await this.prisma.user.update({
       where: { id: user.id },
       data: {
         passwordHash,
-        mustResetPassword: false, // ← Clear the flag
+        mustResetPassword: false,
       },
     });
 
-    // Delete token (one-time use)
     await this.redis.del(tokenKey);
 
     this.audit
@@ -250,7 +263,6 @@ export class AuthService {
     return { message: 'Password has been reset successfully' };
   }
 
-  // Verify token is valid (for frontend validation)
   async verifyResetToken(
     token: string,
   ): Promise<{ valid: boolean; email?: string }> {
@@ -274,7 +286,6 @@ export class AuthService {
     try {
       let tokenData: PasswordResetTokenData;
 
-      // Handle both string and already-parsed object from Upstash
       if (typeof tokenDataRaw === 'string') {
         tokenData = JSON.parse(tokenDataRaw) as PasswordResetTokenData;
       } else {

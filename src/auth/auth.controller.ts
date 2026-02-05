@@ -25,11 +25,16 @@ export class AuthController {
   async login(
     @Body() dto: LoginDto,
     @Res({ passthrough: true }) res: Response,
+    @Req() req: Request,
   ) {
+    // Extract real IP (handles proxies)
+    const ip = this.getClientIp(req);
+
     const { token } = await this.auth.login(
       dto.email,
       dto.password,
       dto.loginType,
+      ip,
     );
 
     res.cookie('auth_token', token, {
@@ -60,7 +65,7 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  @Throttle({ default: { ttl: 60000, limit: 3 } }) // 3 requests per minute
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.auth.forgotPassword(dto.email);
   }
@@ -82,10 +87,15 @@ export class AuthController {
     return result;
   }
 
-  @Get('debug-token')
-  async debugToken(@Query('token') token: string) {
-    const tokenKey = `password-reset:${token}`;
-    const data = await this.auth.debugGetToken(tokenKey);
-    return { tokenKey, data, exists: !!data };
+  // Helper to extract client IP (handles proxies like Nginx, Cloudflare)
+  private getClientIp(req: Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string') {
+      return forwarded.split(',')[0].trim();
+    }
+    if (Array.isArray(forwarded)) {
+      return forwarded[0];
+    }
+    return req.ip || req.socket.remoteAddress || 'unknown';
   }
 }
