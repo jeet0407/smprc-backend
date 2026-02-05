@@ -19,14 +19,32 @@ export class AuditService {
     documentId,
     meta,
   }: CreateAuditParams): Promise<void> {
-    await this.prisma.auditLog.create({
-      data: {
-        userId,
-        action,
-        documentId,
-        meta,
-      },
-    });
+    try {
+      // First check if user exists to avoid foreign key constraint error
+      const userExists = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true },
+      });
+
+      if (!userExists) {
+        console.error(
+          `⚠️ Audit log skipped: User ${userId} not found in database`,
+        );
+        return;
+      }
+
+      await this.prisma.auditLog.create({
+        data: {
+          userId,
+          action,
+          documentId,
+          meta,
+        },
+      });
+    } catch (error) {
+      console.error('Failed to create audit log:', error);
+      throw error;
+    }
   }
 
   async getAll(limit = 20, offset = 0) {
