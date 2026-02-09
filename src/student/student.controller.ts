@@ -3,44 +3,42 @@ import { StudentService } from './student.service';
 import { JwtAuthGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
-import { UserRole } from '@prisma/client';
+import { UserRole, DocumentStatus } from '@prisma/client';
+import type { Request } from 'express';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.STUDENT_HEAD)
 @Controller('student')
 export class StudentController {
-  constructor(private studentService: StudentService) {}
+  constructor(private readonly studentService: StudentService) {}
 
-  // Get student profile with club info
+  // Profile
   @Get('profile')
-  getProfile(@Req() req: Express.Request) {
+  getProfile(@Req() req: Request) {
     return this.studentService.getProfile(req.user!.id);
   }
 
-  // Get club details
+  // Club details + budget
   @Get('club')
-  getClubDetails(@Req() req: Express.Request) {
+  getClubDetails(@Req() req: Request) {
     return this.studentService.getClubDetails(req.user!.id);
   }
 
-  // Get all documents created by this student
+  // Documents list
   @Get('documents')
-  getDocuments(@Req() req: Express.Request, @Query('status') status?: string) {
+  getDocuments(@Req() req: Request, @Query('status') status?: DocumentStatus) {
     return this.studentService.getDocuments(req.user!.id, status);
   }
 
-  // Get single document details with flow steps
+  // Single document details
   @Get('documents/:id')
-  getDocumentDetails(
-    @Req() req: Express.Request,
-    @Param('id') documentId: string,
-  ) {
+  getDocumentDetails(@Req() req: Request, @Param('id') documentId: string) {
     return this.studentService.getDocumentDetails(req.user!.id, documentId);
   }
 
-  // Get dashboard stats
+  // Dashboard stats
   @Get('dashboard/stats')
-  getDashboardStats(@Req() req: Express.Request) {
+  getDashboardStats(@Req() req: Request) {
     return this.studentService.getDashboardStats(req.user!.id);
   }
 }

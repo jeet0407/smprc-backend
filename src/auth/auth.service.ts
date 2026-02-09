@@ -19,6 +19,15 @@ function isFacultyRole(role: UserRole): boolean {
   return role === UserRole.FACULTY || role === UserRole.SUPER_ADMIN;
 }
 
+function isOfficeRole(role: UserRole): boolean {
+  return (
+    role === UserRole.OFFICE_CLERK ||
+    role === UserRole.CHAIRMAN_F_SW ||
+    role === UserRole.ASSOCIATE_DEAN_SW ||
+    role === UserRole.DEAN_SW
+  );
+}
+
 type PasswordResetTokenData = {
   userId: string;
   email: string;
@@ -43,7 +52,7 @@ export class AuthService {
   async login(
     email: string,
     password: string,
-    loginType: 'FACULTY' | 'STUDENT_HEAD',
+    loginType: 'FACULTY' | 'STUDENT_HEAD' | 'OFFICE',
     ip: string,
   ) {
     // Step 1: Check if IP is blocked
@@ -63,7 +72,7 @@ export class AuthService {
     // Step 4: Check mustResetPassword flag
     if (user.mustResetPassword) {
       throw new ForbiddenException(
-        'Please set your password using the link sent to your email',
+        'Please set your password for first time login using the Forgot Password flow',
       );
     }
 
@@ -95,6 +104,11 @@ export class AuthService {
     }
 
     if (loginType === 'FACULTY' && !isFacultyRole(user.role)) {
+      await this.ipSecurity.recordFailedAttempt(ip, email);
+      throw new ForbiddenException('Access denied');
+    }
+
+    if (loginType === 'OFFICE' && !isOfficeRole(user.role)) {
       await this.ipSecurity.recordFailedAttempt(ip, email);
       throw new ForbiddenException('Access denied');
     }

@@ -17,6 +17,11 @@ enum UserRole {
   SUPER_ADMIN
   FACULTY
   STUDENT_HEAD
+
+  OFFICE_CLERK
+  CHAIRMAN_F_SW
+  ASSOCIATE_DEAN_SW
+  DEAN_SW
 }
 
 enum DocumentStatus {
@@ -68,104 +73,105 @@ enum AuditAction {
   ACCESS_DENIED //unused
 }
 
-
 model User {
-  id                    String   @id @default(uuid())
-  name                  String
-  email                 String   @unique
-  passwordHash          String
-  role                  UserRole
-  isActive              Boolean  @default(true)
-  mustResetPassword     Boolean  @default(false)
+  id                String   @id @default(uuid())
+  name              String
+  email             String   @unique
+  passwordHash      String
+  role              UserRole
+  isActive          Boolean  @default(true)
+  mustResetPassword Boolean  @default(false)
 
-  // only for faculty
-  signatureUrl  String?    
+  signatureUrl String?
 
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  // CLUB LOGIN (STUDENT_HEAD)
-  club          Club?    @relation("ClubLogin", fields: [clubId], references: [id])
-  clubId        String?  @unique
+  club   Club?   @relation("ClubLogin", fields: [clubId], references: [id])
+  clubId String? @unique
 
-  createdDocs   Document[]           @relation("CreatedBy")
-  flowSteps     DocumentFlowStep[]   @relation("FacultySteps")
+  createdDocs   Document[]         @relation("CreatedBy")
+  assignedSteps DocumentFlowStep[] @relation("AssignedUserSteps")
   audits        AuditLog[]
   leaves        FacultyLeave[]
 }
 
 model Club {
-  id        String   @id @default(uuid())
-  name      String
-  email     String   @unique // official club email used for login
-  isActive  Boolean  @default(true)
+  id       String  @id @default(uuid())
+  name     String
+  email    String  @unique // official club email used for login
+  isActive Boolean @default(true)
 
-  sponsorBudget        Decimal @default(0.0) // money from sponsors
-  allocatedBudget      Decimal @default(0.0) // allocated by dean - SWO
-  totalSpent           Decimal @default(0.0) // approved + released amounts
+  sponsorBudget   Decimal @default(0.0) // money from sponsors
+  allocatedBudget Decimal @default(0.0) // allocated by dean - SWO
+  totalSpent      Decimal @default(0.0) // approved + released amounts
 
   // one-to-one back-reference to login user
-  loginUser User?    @relation("ClubLogin")
+  loginUser User? @relation("ClubLogin")
 
   documents Document[]
-  createdAt DateTime @default(now())
+  createdAt DateTime   @default(now())
 }
 
 model Document {
-  id           String         @id @default(uuid())
-  title        String
-  clubId       String
-  createdById  String
+  id          String @id @default(uuid())
+  title       String
+  clubId      String
+  createdById String
 
-  status       DocumentStatus @default(DRAFT)
+  status      DocumentStatus @default(DRAFT)
   currentStep Int            @default(1)
 
-  pdfUrl       String
+  pdfUrl String
 
-  club         Club @relation(fields: [clubId], references: [id])
-  createdBy    User @relation("CreatedBy", fields: [createdById], references: [id])
+  club      Club @relation(fields: [clubId], references: [id])
+  createdBy User @relation("CreatedBy", fields: [createdById], references: [id])
 
-  steps        DocumentFlowStep[]
-  slots        DocumentSlot[]
-  audits       AuditLog[]
+  steps  DocumentFlowStep[]
+  slots  DocumentSlot[]
+  audits AuditLog[]
 
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model DocumentFlowStep {
-  id         String     @id @default(uuid())
+  id         String @id @default(uuid())
   documentId String
   stepOrder  Int
-  facultyId String
 
-  status     StepStatus @default(PENDING)
-  feedback   String?
-  actedAt    DateTime?
+  // role-based routing
+  assignedRole   UserRole
+  assignedUserId String? // null until someone acts
 
-  document   Document @relation(fields: [documentId], references: [id])
-  faculty    User     @relation("FacultySteps", fields: [facultyId], references: [id])
+  status   StepStatus @default(PENDING)
+  feedback String?
+  actedAt  DateTime?
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  // concrete user who acted
+  assignedUser User? @relation("AssignedUserSteps", fields: [assignedUserId], references: [id])
 
   @@unique([documentId, stepOrder])
-  @@index([facultyId, status])
-  @@index([documentId, status])
+  @@index([assignedRole, status])
 }
 
 model DocumentSlot {
-  id           String   @id @default(uuid())
-  documentId   String
+  id         String @id @default(uuid())
+  documentId String
 
   slotType     SlotType
-  slotKey      String   // e.g. FACULTY_1_SIGN, TOTAL_AMOUNT
+  slotKey      String // e.g. FACULTY_1_SIGN, TOTAL_AMOUNT
   assignedStep Int
 
-  page         Int
-  x            Float
-  y            Float
-  width        Float
-  height       Float
+  page   Int
+  x      Float
+  y      Float
+  width  Float
+  height Float
 
-  document     Document @relation(fields: [documentId], references: [id])
+  document Document @relation(fields: [documentId], references: [id])
 
   @@unique([documentId, slotKey])
 }
@@ -176,7 +182,7 @@ model FacultyLeave {
   fromDate  DateTime
   toDate    DateTime
 
-  faculty   User     @relation(fields: [facultyId], references: [id])
+  faculty User @relation(fields: [facultyId], references: [id])
 
   @@index([facultyId, fromDate, toDate])
 }
@@ -188,10 +194,10 @@ model AuditLog {
   action     AuditAction
   meta       Json?
 
-  document   Document? @relation(fields: [documentId], references: [id])
-  user       User     @relation(fields: [userId], references: [id])
+  document Document? @relation(fields: [documentId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
 
-  createdAt  DateTime @default(now())
+  createdAt DateTime @default(now())
 
   @@index([documentId])
 }

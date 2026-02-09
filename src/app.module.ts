@@ -8,6 +8,7 @@ import { PublicModule } from './public/public.module';
 import { AuditModule } from './audit/audit.module';
 import { FacultyModule } from './faculty/faculty.module';
 import { StudentModule } from './student/student.module';
+import { OfficeModule } from './office/office.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { RedisModule } from './redis/redis.module';
@@ -37,6 +38,7 @@ import { SecurityModule } from './security/security.module';
     AuditModule,
     FacultyModule,
     StudentModule,
+    OfficeModule,
   ],
   controllers: [AppController],
   providers: [

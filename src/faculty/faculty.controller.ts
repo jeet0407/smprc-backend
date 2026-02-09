@@ -53,7 +53,9 @@ export class FacultyController {
       fileFilter: (req, file, cb) => {
         if (!file.mimetype.match(/^image\/(png|jpeg|jpg)$/)) {
           cb(
-            new BadRequestException('Only PNG and JPEG images are allowed'),
+            new BadRequestException(
+              'Only PNG, JPG and JPEG images are allowed',
+            ),
             false,
           );
         } else {

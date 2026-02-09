@@ -1,11 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { StepStatus } from '@prisma/client';
+import { StepStatus, UserRole } from '@prisma/client';
 
 @Injectable()
 export class FacultyService {
   constructor(private prisma: PrismaService) {}
 
+  // =========================
+  // Profile
+  // =========================
   async getProfile(facultyId: string) {
     const faculty = await this.prisma.user.findUnique({
       where: { id: facultyId },
@@ -19,18 +22,21 @@ export class FacultyService {
       },
     });
 
-    if (!faculty) {
+    if (!faculty || faculty.role !== UserRole.FACULTY) {
       throw new NotFoundException('Faculty not found');
     }
 
     return faculty;
   }
 
+  // =========================
+  // Pending documents
+  // =========================
   async getPendingDocuments(facultyId: string) {
-    // Get documents where this faculty is the current step and status is PENDING
-    const pendingSteps = await this.prisma.documentFlowStep.findMany({
+    const steps = await this.prisma.documentFlowStep.findMany({
       where: {
-        facultyId,
+        assignedRole: UserRole.FACULTY,
+        assignedUserId: facultyId,
         status: StepStatus.PENDING,
         document: {
           status: 'IN_PROGRESS',
@@ -67,8 +73,8 @@ export class FacultyService {
       },
     });
 
-    // Filter to only include documents where this faculty is the current step
-    const filtered = pendingSteps.filter(
+    // only current step
+    const filtered = steps.filter(
       (step) => step.stepOrder === step.document.currentStep,
     );
 
@@ -79,10 +85,14 @@ export class FacultyService {
     }));
   }
 
+  // =========================
+  // History
+  // =========================
   async getDocumentHistory(facultyId: string) {
-    const historySteps = await this.prisma.documentFlowStep.findMany({
+    const history = await this.prisma.documentFlowStep.findMany({
       where: {
-        facultyId,
+        assignedRole: UserRole.FACULTY,
+        assignedUserId: facultyId,
         status: {
           in: [
             StepStatus.APPROVED,
@@ -113,7 +123,7 @@ export class FacultyService {
       },
     });
 
-    return historySteps.map((step) => ({
+    return history.map((step) => ({
       stepId: step.id,
       stepOrder: step.stepOrder,
       status: step.status,
@@ -123,29 +133,30 @@ export class FacultyService {
     }));
   }
 
+  // =========================
+  // Dashboard stats
+  // =========================
   async getDashboardStats(facultyId: string) {
     const [pending, approved, rejected] = await Promise.all([
-      // Pending count (documents waiting for this faculty's action)
       this.prisma.documentFlowStep.count({
         where: {
-          facultyId,
+          assignedRole: UserRole.FACULTY,
+          assignedUserId: facultyId,
           status: StepStatus.PENDING,
-          document: {
-            status: 'IN_PROGRESS',
-          },
+          document: { status: 'IN_PROGRESS' },
         },
       }),
-      // Approved count
       this.prisma.documentFlowStep.count({
         where: {
-          facultyId,
+          assignedRole: UserRole.FACULTY,
+          assignedUserId: facultyId,
           status: StepStatus.APPROVED,
         },
       }),
-      // Rejected count
       this.prisma.documentFlowStep.count({
         where: {
-          facultyId,
+          assignedRole: UserRole.FACULTY,
+          assignedUserId: facultyId,
           status: StepStatus.REJECTED,
         },
       }),
@@ -159,12 +170,13 @@ export class FacultyService {
     };
   }
 
+  // =========================
+  // Signature upload
+  // =========================
   async uploadSignature(facultyId: string, file: Express.Multer.File) {
-    // For now, we'll store as base64. In production, upload to S3/Cloudinary
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    const mimetype = file.mimetype as string;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    const base64 = `data:${mimetype};base64,${(file.buffer as Buffer).toString('base64')}`;
+    const base64 = `data:${file.mimetype};base64,${file.buffer.toString(
+      'base64',
+    )}`;
 
     const updated = await this.prisma.user.update({
       where: { id: facultyId },

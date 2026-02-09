@@ -4,12 +4,15 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { DocumentStatus } from '@prisma/client';
+import { DocumentStatus, UserRole } from '@prisma/client';
 
 @Injectable()
 export class StudentService {
   constructor(private prisma: PrismaService) {}
 
+  // =========================
+  // Profile
+  // =========================
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -30,21 +33,23 @@ export class StudentService {
       },
     });
 
-    if (!user) {
-      throw new NotFoundException('User not found');
+    if (!user || user.role !== UserRole.STUDENT_HEAD) {
+      throw new NotFoundException('Student head not found');
     }
 
     return user;
   }
 
+  // =========================
+  // Club details + budget
+  // =========================
   async getClubDetails(userId: string) {
-    // First get the user to find their clubId
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true },
+      select: { clubId: true, role: true },
     });
 
-    if (!user || !user.clubId) {
+    if (!user || user.role !== UserRole.STUDENT_HEAD || !user.clubId) {
       throw new NotFoundException('Club not found for this user');
     }
 
@@ -66,34 +71,35 @@ export class StudentService {
       throw new NotFoundException('Club not found');
     }
 
-    // Calculate available budget
-    const availableBudget =
-      Number(club.sponsorBudget) +
-      Number(club.allocatedBudget) -
-      Number(club.totalSpent);
+    const sponsor = Number(club.sponsorBudget);
+    const allocated = Number(club.allocatedBudget);
+    const spent = Number(club.totalSpent);
 
     return {
       ...club,
-      sponsorBudget: Number(club.sponsorBudget),
-      allocatedBudget: Number(club.allocatedBudget),
-      totalSpent: Number(club.totalSpent),
-      availableBudget,
+      sponsorBudget: sponsor,
+      allocatedBudget: allocated,
+      totalSpent: spent,
+      availableBudget: sponsor + allocated - spent,
     };
   }
 
-  async getDocuments(userId: string, status?: string) {
-    const where: { createdById: string; status?: DocumentStatus } = {
+  // =========================
+  // Documents list
+  // =========================
+  async getDocuments(userId: string, status?: DocumentStatus) {
+    const where: {
+      createdById: string;
+      status?: DocumentStatus;
+    } = {
       createdById: userId,
     };
 
-    if (
-      status &&
-      Object.values(DocumentStatus).includes(status as DocumentStatus)
-    ) {
-      where.status = status as DocumentStatus;
+    if (status && Object.values(DocumentStatus).includes(status)) {
+      where.status = status;
     }
 
-    const documents = await this.prisma.document.findMany({
+    return this.prisma.document.findMany({
       where,
       select: {
         id: true,
@@ -110,10 +116,12 @@ export class StudentService {
             status: true,
             feedback: true,
             actedAt: true,
-            faculty: {
+            assignedRole: true,
+            assignedUser: {
               select: {
                 id: true,
                 name: true,
+                role: true,
               },
             },
           },
@@ -126,10 +134,11 @@ export class StudentService {
         createdAt: 'desc',
       },
     });
-
-    return documents;
   }
 
+  // =========================
+  // Single document details
+  // =========================
   async getDocumentDetails(userId: string, documentId: string) {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -142,10 +151,11 @@ export class StudentService {
         },
         steps: {
           include: {
-            faculty: {
+            assignedUser: {
               select: {
                 id: true,
                 name: true,
+                role: true,
               },
             },
           },
@@ -168,18 +178,19 @@ export class StudentService {
     return document;
   }
 
+  // =========================
+  // Dashboard stats
+  // =========================
   async getDashboardStats(userId: string) {
-    // First get the user to find their clubId
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true },
+      select: { clubId: true, role: true },
     });
 
-    if (!user) {
+    if (!user || user.role !== UserRole.STUDENT_HEAD) {
       throw new NotFoundException('User not found');
     }
 
-    // Run queries in parallel
     const [documents, club] = await Promise.all([
       this.prisma.document.groupBy({
         by: ['status'],
@@ -198,7 +209,7 @@ export class StudentService {
         : null,
     ]);
 
-    const stats = {
+    const docStats = {
       draft: 0,
       inProgress: 0,
       approved: 0,
@@ -206,39 +217,37 @@ export class StudentService {
       total: 0,
     };
 
-    documents.forEach((doc) => {
-      const count = doc._count.status;
-      stats.total += count;
+    for (const row of documents) {
+      const count = row._count.status;
+      docStats.total += count;
 
-      switch (doc.status) {
-        case 'DRAFT':
-          stats.draft = count;
+      switch (row.status) {
+        case DocumentStatus.DRAFT:
+          docStats.draft = count;
           break;
-        case 'IN_PROGRESS':
-          stats.inProgress = count;
+        case DocumentStatus.IN_PROGRESS:
+          docStats.inProgress = count;
           break;
-        case 'APPROVED':
-          stats.approved = count;
+        case DocumentStatus.APPROVED:
+          docStats.approved = count;
           break;
-        case 'REJECTED':
-          stats.rejected = count;
+        case DocumentStatus.REJECTED:
+          docStats.rejected = count;
           break;
       }
-    });
+    }
 
-    const availableBudget = club
-      ? Number(club.sponsorBudget) +
-        Number(club.allocatedBudget) -
-        Number(club.totalSpent)
-      : 0;
+    const sponsor = Number(club?.sponsorBudget ?? 0);
+    const allocated = Number(club?.allocatedBudget ?? 0);
+    const spent = Number(club?.totalSpent ?? 0);
 
     return {
-      documents: stats,
+      documents: docStats,
       budget: {
-        sponsor: Number(club?.sponsorBudget || 0),
-        allocated: Number(club?.allocatedBudget || 0),
-        spent: Number(club?.totalSpent || 0),
-        available: availableBudget,
+        sponsor,
+        allocated,
+        spent,
+        available: sponsor + allocated - spent,
       },
     };
   }
