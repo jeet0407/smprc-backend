@@ -1,8 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, UserRole, StepStatus } from '@prisma/client';
 import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+
+type AuditChange = {
+  field: string;
+  label: string;
+  old: number;
+  new: number;
+};
 
 @Injectable()
 export class OfficeService {
@@ -88,6 +99,11 @@ export class OfficeService {
     dto: UpdateClubBudgetDto,
     userId: string,
   ) {
+    // Validate non-negative
+    if (dto.allocatedBudget < 0) {
+      throw new BadRequestException('Allocated budget cannot be negative');
+    }
+
     const club = await this.prisma.club.findUnique({
       where: { id: clubId },
     });
@@ -96,40 +112,60 @@ export class OfficeService {
       throw new NotFoundException('Club not found');
     }
 
+    const oldAllocatedBudget = Number(club.allocatedBudget);
+    const newAllocatedBudget = dto.allocatedBudget;
+
+    // Check if this is a new allocation (different from current)
+    const isNewAllocation = oldAllocatedBudget !== newAllocatedBudget;
+
+    // Update club budget
     const updatedClub = await this.prisma.club.update({
       where: { id: clubId },
       data: {
-        sponsorBudget: dto.sponsorBudget ?? club.sponsorBudget,
-        allocatedBudget: dto.allocatedBudget ?? club.allocatedBudget,
-        totalSpent: dto.totalSpent ?? club.totalSpent,
+        allocatedBudget: newAllocatedBudget,
+        // If new allocation, reset totalSpent to 0
+        // Sponsor budget remains unchanged
+        totalSpent: isNewAllocation ? 0 : club.totalSpent,
       },
     });
 
-    // Log the budget update
+    const changes: AuditChange[] = [
+      {
+        field: 'allocatedBudget',
+        label: 'Allocated Budget',
+        old: oldAllocatedBudget,
+        new: newAllocatedBudget,
+      },
+    ];
+
+    if (isNewAllocation) {
+      changes.push({
+        field: 'totalSpent',
+        label: 'Total Spent',
+        old: Number(club.totalSpent),
+        new: 0,
+      });
+    }
+
     await this.audit.log({
       userId,
       action: AuditAction.CLUB_UPDATED,
       meta: {
-        clubId: club.id,
-        clubName: club.name,
-        changes: {
-          sponsorBudget: {
-            old: club.sponsorBudget.toString(),
-            new: updatedClub.sponsorBudget.toString(),
-          },
-          allocatedBudget: {
-            old: club.allocatedBudget.toString(),
-            new: updatedClub.allocatedBudget.toString(),
-          },
-          totalSpent: {
-            old: club.totalSpent.toString(),
-            new: updatedClub.totalSpent.toString(),
-          },
-        },
+        entity: 'CLUB',
+        entityId: club.id,
+        entityName: club.name,
+        updateType: 'BUDGET_ALLOCATION',
+        isNewAcademicYear: isNewAllocation,
+        changes,
       },
     });
 
-    return updatedClub;
+    return {
+      ...updatedClub,
+      message: isNewAllocation
+        ? 'New academic year budget allocated. Total spent has been reset to ₹0.'
+        : 'Budget updated successfully.',
+    };
   }
 
   async getDashboardStats() {
