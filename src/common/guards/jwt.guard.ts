@@ -31,7 +31,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
 
       if (!club?.isActive) {
         // throw new ForbiddenException('Club account is deactivated');
-        throw new UnauthorizedException('Invalid credentials - hide LATER'); // hiding so attackers don't know pass if club is deactivated
+        throw new UnauthorizedException('Invalid credentials'); // hiding so attackers don't know pass if club is deactivated
       }
     }
 
