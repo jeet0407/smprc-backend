@@ -9,6 +9,7 @@ export class CreateFacultyDto {
   @IsEmail()
   email: string;
 
-  // @MinLength(8)
-  // password: string;
+  @IsString()
+  @MinLength(2, { message: 'Department name must be at least 2 characters' })
+  department: string;
 }

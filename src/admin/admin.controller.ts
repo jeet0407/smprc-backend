@@ -43,7 +43,7 @@ export class AdminController {
     return this.admin.createFaculty(
       dto.name,
       dto.email,
-      // dto.password,
+      dto.department,
       req.user!.id,
     );
   }

@@ -118,14 +118,13 @@ export class OfficeService {
     // Check if this is a new allocation (different from current)
     const isNewAllocation = oldAllocatedBudget !== newAllocatedBudget;
 
-    // Update club budget
+    // Update club budget - always reset allocatedSpent when budget changes
     const updatedClub = await this.prisma.club.update({
       where: { id: clubId },
       data: {
         allocatedBudget: newAllocatedBudget,
-        // If new allocation, reset totalSpent to 0
-        // Sponsor budget remains unchanged
-        totalSpent: isNewAllocation ? 0 : club.totalSpent,
+        allocatedSpent: 0, // Always reset to 0 on new allocation
+        // sponsorBudget remains unchanged
       },
     });
 
@@ -140,9 +139,9 @@ export class OfficeService {
 
     if (isNewAllocation) {
       changes.push({
-        field: 'totalSpent',
-        label: 'Total Spent',
-        old: Number(club.totalSpent),
+        field: 'allocatedSpent',
+        label: 'Allocated Spent',
+        old: Number(club.allocatedSpent),
         new: 0,
       });
     }
@@ -163,7 +162,7 @@ export class OfficeService {
     return {
       ...updatedClub,
       message: isNewAllocation
-        ? 'New academic year budget allocated. Total spent has been reset to ₹0.'
+        ? 'New academic year budget allocated. Allocated spent has been reset to ₹0.'
         : 'Budget updated successfully.',
     };
   }
@@ -182,7 +181,7 @@ export class OfficeService {
       _sum: {
         sponsorBudget: true,
         allocatedBudget: true,
-        totalSpent: true,
+        allocatedSpent: true,
       },
     });
 
@@ -192,9 +191,9 @@ export class OfficeService {
       totalDocuments,
       pendingDocuments,
       budgets: {
-        totalSponsorBudget: budgetStats._sum.sponsorBudget || 0,
-        totalAllocatedBudget: budgetStats._sum.allocatedBudget || 0,
-        totalSpent: budgetStats._sum.totalSpent || 0,
+        totalSponsorBudget: Number(budgetStats._sum.sponsorBudget ?? 0),
+        totalAllocatedBudget: Number(budgetStats._sum.allocatedBudget ?? 0),
+        totalAllocatedSpent: Number(budgetStats._sum.allocatedSpent ?? 0),
       },
     };
   }

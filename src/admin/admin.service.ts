@@ -90,6 +90,15 @@ export class AdminService {
       orderBy: { createdAt: 'desc' },
       take: limit,
       skip: offset,
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        isActive: true,
+        signatureUrl: true,
+        department: true,
+        createdAt: true,
+      },
     });
   }
 
@@ -111,7 +120,12 @@ export class AdminService {
     });
   }
 
-  async createFaculty(name: string, email: string, adminId: string) {
+  async createFaculty(
+    name: string,
+    email: string,
+    department: string,
+    adminId: string,
+  ) {
     const randomPassword = randomBytes(32).toString('hex');
     const passwordHash = await bcrypt.hash(randomPassword, 10);
 
@@ -122,9 +136,10 @@ export class AdminService {
           email,
           passwordHash,
           role: UserRole.FACULTY,
+          department, // Add department
           mustResetPassword: true,
         },
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true, email: true, department: true },
       });
 
       // Send welcome email with password reset link (fire and forget)
@@ -146,6 +161,7 @@ export class AdminService {
             facultyId: faculty.id,
             facultyName: faculty.name,
             email: faculty.email,
+            department: faculty.department, // Add to audit
           },
         })
         .catch((err) => console.error('Audit log failed:', err));

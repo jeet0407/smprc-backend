@@ -46,10 +46,10 @@ export class StudentService {
   async getClubDetails(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true, role: true },
+      select: { clubId: true },
     });
 
-    if (!user || user.role !== UserRole.STUDENT_HEAD || !user.clubId) {
+    if (!user || !user.clubId) {
       throw new NotFoundException('Club not found for this user');
     }
 
@@ -62,7 +62,7 @@ export class StudentService {
         isActive: true,
         sponsorBudget: true,
         allocatedBudget: true,
-        totalSpent: true,
+        allocatedSpent: true,
         createdAt: true,
       },
     });
@@ -71,16 +71,95 @@ export class StudentService {
       throw new NotFoundException('Club not found');
     }
 
-    const sponsor = Number(club.sponsorBudget);
-    const allocated = Number(club.allocatedBudget);
-    const spent = Number(club.totalSpent);
+    // Calculate available budgets
+    const allocatedRemaining =
+      Number(club.allocatedBudget) - Number(club.allocatedSpent);
+    const totalAvailable = Number(club.sponsorBudget) + allocatedRemaining;
 
     return {
       ...club,
-      sponsorBudget: sponsor,
-      allocatedBudget: allocated,
-      totalSpent: spent,
-      availableBudget: sponsor + allocated - spent,
+      sponsorBudget: Number(club.sponsorBudget),
+      allocatedBudget: Number(club.allocatedBudget),
+      allocatedSpent: Number(club.allocatedSpent),
+      allocatedRemaining,
+      totalAvailable,
+    };
+  }
+
+  // =========================
+  // Dashboard stats
+  // =========================
+  async getDashboardStats(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { clubId: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const [documents, club] = await Promise.all([
+      this.prisma.document.groupBy({
+        by: ['status'],
+        where: { createdById: userId },
+        _count: { status: true },
+      }),
+      user.clubId
+        ? this.prisma.club.findUnique({
+            where: { id: user.clubId },
+            select: {
+              sponsorBudget: true,
+              allocatedBudget: true,
+              allocatedSpent: true,
+            },
+          })
+        : null,
+    ]);
+
+    const stats = {
+      draft: 0,
+      inProgress: 0,
+      approved: 0,
+      rejected: 0,
+      total: 0,
+    };
+
+    documents.forEach((doc) => {
+      const count = doc._count.status;
+      stats.total += count;
+
+      switch (doc.status) {
+        case 'DRAFT':
+          stats.draft = count;
+          break;
+        case 'IN_PROGRESS':
+          stats.inProgress = count;
+          break;
+        case 'APPROVED':
+          stats.approved = count;
+          break;
+        case 'REJECTED':
+          stats.rejected = count;
+          break;
+      }
+    });
+
+    const sponsorBudget = Number(club?.sponsorBudget || 0);
+    const allocatedBudget = Number(club?.allocatedBudget || 0);
+    const allocatedSpent = Number(club?.allocatedSpent || 0);
+    const allocatedRemaining = allocatedBudget - allocatedSpent;
+    const totalAvailable = sponsorBudget + allocatedRemaining;
+
+    return {
+      documents: stats,
+      budget: {
+        sponsor: sponsorBudget,
+        allocated: allocatedBudget,
+        allocatedSpent,
+        allocatedRemaining,
+        totalAvailable,
+      },
     };
   }
 
@@ -176,79 +255,5 @@ export class StudentService {
     }
 
     return document;
-  }
-
-  // =========================
-  // Dashboard stats
-  // =========================
-  async getDashboardStats(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { clubId: true, role: true },
-    });
-
-    if (!user || user.role !== UserRole.STUDENT_HEAD) {
-      throw new NotFoundException('User not found');
-    }
-
-    const [documents, club] = await Promise.all([
-      this.prisma.document.groupBy({
-        by: ['status'],
-        where: { createdById: userId },
-        _count: { status: true },
-      }),
-      user.clubId
-        ? this.prisma.club.findUnique({
-            where: { id: user.clubId },
-            select: {
-              sponsorBudget: true,
-              allocatedBudget: true,
-              totalSpent: true,
-            },
-          })
-        : null,
-    ]);
-
-    const docStats = {
-      draft: 0,
-      inProgress: 0,
-      approved: 0,
-      rejected: 0,
-      total: 0,
-    };
-
-    for (const row of documents) {
-      const count = row._count.status;
-      docStats.total += count;
-
-      switch (row.status) {
-        case DocumentStatus.DRAFT:
-          docStats.draft = count;
-          break;
-        case DocumentStatus.IN_PROGRESS:
-          docStats.inProgress = count;
-          break;
-        case DocumentStatus.APPROVED:
-          docStats.approved = count;
-          break;
-        case DocumentStatus.REJECTED:
-          docStats.rejected = count;
-          break;
-      }
-    }
-
-    const sponsor = Number(club?.sponsorBudget ?? 0);
-    const allocated = Number(club?.allocatedBudget ?? 0);
-    const spent = Number(club?.totalSpent ?? 0);
-
-    return {
-      documents: docStats,
-      budget: {
-        sponsor,
-        allocated,
-        spent,
-        available: sponsor + allocated - spent,
-      },
-    };
   }
 }

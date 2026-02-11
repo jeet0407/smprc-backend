@@ -25,7 +25,7 @@ import { SecurityModule } from '../security/security.module';
 
         return {
           secret,
-          signOptions: { expiresIn: '1d' },
+          signOptions: { expiresIn: '6h' },
         };
       },
     }),
