@@ -165,7 +165,7 @@ model DocumentSlot {
   documentId String
 
   slotType     SlotType
-  slotKey      String // e.g. FACULTY_1_SIGN, TOTAL_AMOUNT
+  slotKey      String
   assignedStep Int
 
   page   Int

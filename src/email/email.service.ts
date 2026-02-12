@@ -24,8 +24,8 @@ export class EmailService {
     const { to, name, resetLink, isNewUser } = data;
 
     const subject = isNewUser
-      ? 'Welcome to Sampark - Set Your Password'
-      : 'Reset Your Password - Sampark';
+      ? 'Welcome to SAMPARK - Set Your Password'
+      : 'Reset Your Password - SAMPARK';
 
     const html = isNewUser
       ? this.getWelcomeEmailTemplate(name, resetLink)
@@ -33,7 +33,7 @@ export class EmailService {
 
     try {
       const { error } = await this.resend.emails.send({
-        from: `Sampark <${this.from}>`,
+        from: `SAMPARK <${this.from}>`,
         to,
         subject,
         html,
@@ -58,14 +58,14 @@ export class EmailService {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Welcome to Sampark</title>
+  <title>Welcome to SAMPARK</title>
 </head>
 <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
   <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
     <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
       <!-- Header -->
       <div style="background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%); padding: 40px 30px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Welcome to Sampark</h1>
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Welcome to SAMPARK</h1>
         <p style="color: #e0e7ff; margin: 10px 0 0 0; font-size: 16px;">Your account has been created</p>
       </div>
       
@@ -104,7 +104,7 @@ export class EmailService {
           If you didn't expect this email, please contact your administrator.
         </p>
         <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
-          © ${new Date().getFullYear()} Sampark. All rights reserved.
+          © ${new Date().getFullYear()} SAMPARK. All rights reserved.
         </p>
       </div>
     </div>
@@ -129,7 +129,7 @@ export class EmailService {
       <!-- Header -->
       <div style="background: linear-gradient(135deg, #ef4444 0%, #f97316 100%); padding: 40px 30px; text-align: center;">
         <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Password Reset</h1>
-        <p style="color: #fee2e2; margin: 10px 0 0 0; font-size: 16px;">Sampark Account Recovery</p>
+        <p style="color: #fee2e2; margin: 10px 0 0 0; font-size: 16px;">SAMPARK Account Recovery</p>
       </div>
       
       <!-- Content -->
@@ -170,10 +170,10 @@ export class EmailService {
       <!-- Footer -->
       <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
         <p style="color: #9ca3af; font-size: 13px; margin: 0;">
-          This is an automated message from Sampark.
+          This is an automated message from SAMPARK.
         </p>
         <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
-          © ${new Date().getFullYear()} Sampark. All rights reserved.
+          © ${new Date().getFullYear()} SAMPARK. All rights reserved.
         </p>
       </div>
     </div>
