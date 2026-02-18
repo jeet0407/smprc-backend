@@ -20,13 +20,16 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.991.0",
+    "@aws-sdk/s3-request-presigner": "^3.991.0",
+    "@imgly/background-removal-node": "^1.4.5",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.0.1",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/mapped-types": "*",
     "@nestjs/passport": "^11.0.5",
-    "@nestjs/platform-express": "^11.1.13",
+    "@nestjs/platform-express": "^11.1.14",
     "@nestjs/throttler": "^6.5.0",
     "@prisma/client": "^6.19.2",
     "@upstash/redis": "^1.36.2",
@@ -35,12 +38,14 @@
     "class-validator": "^0.14.3",
     "cookie-parser": "^1.4.7",
     "ioredis": "^5.9.2",
+    "multer": "^2.0.2",
     "passport-jwt": "^4.0.1",
     "pdf-lib": "^1.17.1",
     "prisma": "^6.19.2",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.9.1",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "^0.34.5"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

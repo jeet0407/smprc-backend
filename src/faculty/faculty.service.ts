@@ -1,10 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { S3Service } from '../s3/s3.service';
 import { StepStatus, UserRole } from '@prisma/client';
 
 @Injectable()
 export class FacultyService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private s3: S3Service,
+  ) {}
 
   // =========================
   // Profile
@@ -174,13 +178,24 @@ export class FacultyService {
   // Signature upload
   // =========================
   async uploadSignature(facultyId: string, file: Express.Multer.File) {
-    const base64 = `data:${file.mimetype};base64,${file.buffer.toString(
-      'base64',
-    )}`;
+    // Upload to S3 and get the key
+    const s3Key = await this.s3.uploadSignature(file);
+
+    // Delete old signature if exists
+    const oldUser = await this.prisma.user.findUnique({
+      where: { id: facultyId },
+      select: { signatureUrl: true },
+    });
+
+    if (oldUser?.signatureUrl) {
+      await this.s3.deleteFile(oldUser.signatureUrl).catch(() => {
+        // Ignore errors if file doesn't exist
+      });
+    }
 
     const updated = await this.prisma.user.update({
       where: { id: facultyId },
-      data: { signatureUrl: base64 },
+      data: { signatureUrl: s3Key },
       select: {
         id: true,
         signatureUrl: true,
@@ -189,7 +204,25 @@ export class FacultyService {
 
     return {
       message: 'Signature uploaded successfully',
-      signatureUrl: updated.signatureUrl,
+      signatureKey: updated.signatureUrl,
+    };
+  }
+
+  async getSignature(facultyId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: facultyId },
+      select: { signatureUrl: true },
+    });
+
+    if (!user || !user.signatureUrl) {
+      throw new NotFoundException('Signature not found');
+    }
+
+    const signedUrl = await this.s3.getSignedUrl(user.signatureUrl);
+
+    return {
+      signatureUrl: signedUrl,
+      hasSignature: true,
     };
   }
 }

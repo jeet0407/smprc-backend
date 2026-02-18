@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { S3Service } from '../s3/s3.service';
 import { AuditAction, UserRole, StepStatus } from '@prisma/client';
 import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
 
@@ -20,6 +21,7 @@ export class OfficeService {
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
+    private s3: S3Service,
   ) {}
 
   async getClubsWithBudget(limit: number, offset: number) {
@@ -235,5 +237,57 @@ export class OfficeService {
     });
 
     return steps;
+  }
+
+  // =========================
+  // Signature upload
+  // =========================
+  async uploadSignature(userId: string, file: Express.Multer.File) {
+    // Upload to S3 and get the key
+    const s3Key = await this.s3.uploadSignature(file);
+
+    // Delete old signature if exists
+    const oldUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { signatureUrl: true },
+    });
+
+    if (oldUser?.signatureUrl) {
+      await this.s3.deleteFile(oldUser.signatureUrl).catch(() => {
+        // Ignore errors if file doesn't exist
+      });
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { signatureUrl: s3Key },
+      select: {
+        id: true,
+        signatureUrl: true,
+      },
+    });
+
+    return {
+      message: 'Signature uploaded successfully',
+      signatureKey: updated.signatureUrl,
+    };
+  }
+
+  async getSignature(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { signatureUrl: true },
+    });
+
+    if (!user || !user.signatureUrl) {
+      throw new NotFoundException('Signature not found');
+    }
+
+    const signedUrl = await this.s3.getSignedUrl(user.signatureUrl);
+
+    return {
+      signatureUrl: signedUrl,
+      hasSignature: true,
+    };
   }
 }

@@ -1,4 +1,16 @@
-import { Controller, Get, UseGuards, Req, Query, Param } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  UseGuards,
+  Req,
+  Query,
+  Param,
+  Patch,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { StudentService } from './student.service';
 import { JwtAuthGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -40,5 +52,40 @@ export class StudentController {
   @Get('dashboard/stats')
   getDashboardStats(@Req() req: Request) {
     return this.studentService.getDashboardStats(req.user!.id);
+  }
+
+  // Upload signature
+  @Patch('signature')
+  @UseInterceptors(
+    FileInterceptor('signature', {
+      limits: { fileSize: 1 * 1024 * 1024 }, // 1MB limit
+      fileFilter: (req, file, cb) => {
+        if (!file.mimetype.match(/^image\/(png|jpeg|jpg|webp)$/)) {
+          cb(
+            new BadRequestException(
+              'Only PNG, JPG, JPEG, and WEBP images are allowed',
+            ),
+            false,
+          );
+        } else {
+          cb(null, true);
+        }
+      },
+    }),
+  )
+  async uploadSignature(
+    @Req() req: Request,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Signature file is required');
+    }
+    return this.studentService.uploadSignature(req.user!.id, file);
+  }
+
+  // Get signature
+  @Get('signature')
+  getSignature(@Req() req: Request) {
+    return this.studentService.getSignature(req.user!.id);
   }
 }

@@ -49,12 +49,12 @@ export class FacultyController {
   @Patch('signature')
   @UseInterceptors(
     FileInterceptor('signature', {
-      limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
+      limits: { fileSize: 1 * 1024 * 1024 }, // 1MB limit to match S3 constants
       fileFilter: (req, file, cb) => {
-        if (!file.mimetype.match(/^image\/(png|jpeg|jpg)$/)) {
+        if (!file.mimetype.match(/^image\/(png|jpeg|jpg|webp)$/)) {
           cb(
             new BadRequestException(
-              'Only PNG, JPG and JPEG images are allowed',
+              'Only PNG, JPG, JPEG, and WEBP images are allowed',
             ),
             false,
           );
@@ -72,5 +72,11 @@ export class FacultyController {
       throw new BadRequestException('Signature file is required');
     }
     return this.facultyService.uploadSignature(req.user!.id, file);
+  }
+
+  // Get signature
+  @Get('signature')
+  getSignature(@Req() req: Express.Request) {
+    return this.facultyService.getSignature(req.user!.id);
   }
 }

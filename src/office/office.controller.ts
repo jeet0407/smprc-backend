@@ -7,7 +7,11 @@ import {
   UseGuards,
   Req,
   Query,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { OfficeService } from './office.service';
 import { JwtAuthGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -92,5 +96,52 @@ export class OfficeController {
   @Get('documents/pending')
   getPendingDocuments(@Req() req: Express.Request) {
     return this.office.getPendingDocuments(req.user!.role);
+  }
+
+  // Upload signature
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Patch('signature')
+  @UseInterceptors(
+    FileInterceptor('signature', {
+      limits: { fileSize: 1 * 1024 * 1024 }, // 1MB limit
+      fileFilter: (req, file, cb) => {
+        if (!file.mimetype.match(/^image\/(png|jpeg|jpg|webp)$/)) {
+          cb(
+            new BadRequestException(
+              'Only PNG, JPG, JPEG, and WEBP images are allowed',
+            ),
+            false,
+          );
+        } else {
+          cb(null, true);
+        }
+      },
+    }),
+  )
+  async uploadSignature(
+    @Req() req: Express.Request,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Signature file is required');
+    }
+    return this.office.uploadSignature(req.user!.id, file);
+  }
+
+  // Get signature
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('signature')
+  getSignature(@Req() req: Express.Request) {
+    return this.office.getSignature(req.user!.id);
   }
 }
