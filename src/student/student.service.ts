@@ -2,16 +2,26 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
-import { DocumentStatus, UserRole } from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { DocumentStatus, UserRole, AuditAction, Prisma } from '@prisma/client';
+import { CreateDocumentDto } from './dto/create-document.dto';
+import {
+  generateEventPDF,
+  type EventDocumentData,
+  type FacultySignatureData,
+} from './pdf';
+import { Readable } from 'stream';
 
 @Injectable()
 export class StudentService {
   constructor(
     private prisma: PrismaService,
     private s3: S3Service,
+    private audit: AuditService,
   ) {}
 
   // =========================
@@ -258,7 +268,54 @@ export class StudentService {
       throw new ForbiddenException('You do not have access to this document');
     }
 
-    return document;
+    // Convert S3 key to signed URL
+    let pdfUrl: string | null = null;
+    if (document.pdfUrl) {
+      try {
+        pdfUrl = await this.s3.getSignedUrl(document.pdfUrl);
+      } catch (error) {
+        console.error('Error generating signed URL:', error);
+        // Fallback to the S3 key if signing fails
+        pdfUrl = document.pdfUrl;
+      }
+    }
+
+    return {
+      ...document,
+      pdfUrl,
+    };
+  }
+
+  // =========================
+  // Stream document PDF
+  // =========================
+  async streamDocumentPdf(
+    userId: string,
+    documentId: string,
+  ): Promise<Readable> {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        pdfUrl: true,
+        createdById: true,
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    if (document.createdById !== userId) {
+      throw new ForbiddenException('You do not have access to this document');
+    }
+
+    if (!document.pdfUrl) {
+      throw new NotFoundException('PDF not available for this document');
+    }
+
+    // Stream the PDF from S3
+    const stream = await this.s3.getFileStream(document.pdfUrl);
+    return stream;
   }
 
   // =========================
@@ -310,6 +367,408 @@ export class StudentService {
     return {
       signatureUrl: signedUrl,
       hasSignature: true,
+    };
+  }
+
+  // =========================
+  // Generate PDF data from DTO
+  // =========================
+  private async preparePdfData(
+    userId: string,
+    dto: CreateDocumentDto,
+  ): Promise<{
+    pdfData: EventDocumentData;
+    user: {
+      id: string;
+      clubId: string;
+      club: {
+        id: string;
+        name: string;
+        allocatedBudget: Prisma.Decimal;
+        allocatedSpent: Prisma.Decimal;
+        sponsorBudget: Prisma.Decimal;
+      };
+    };
+  }> {
+    // Get user and club data
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        club: true,
+      },
+    });
+
+    if (!user || !user.club) {
+      throw new NotFoundException('User or club not found');
+    }
+
+    // Validate budget constraints
+    const allocatedRemaining =
+      Number(user.club.allocatedBudget) - Number(user.club.allocatedSpent);
+
+    if (dto.officeUse.proposedFromSponsor > Number(user.club.sponsorBudget)) {
+      throw new BadRequestException(
+        'Proposed sponsor budget exceeds available sponsor budget',
+      );
+    }
+
+    if (dto.officeUse.proposedFromAllocated > allocatedRemaining) {
+      throw new BadRequestException(
+        'Proposed allocated budget exceeds remaining allocated budget',
+      );
+    }
+
+    // Fetch faculty details
+    const facultyIds = dto.facultySignatures.map((f) => f.facultyId);
+    const faculties = await this.prisma.user.findMany({
+      where: { id: { in: facultyIds }, role: UserRole.FACULTY },
+      select: { id: true, name: true, department: true },
+    });
+
+    const facultySignatures: FacultySignatureData[] = dto.facultySignatures.map(
+      (sf) => {
+        const faculty = faculties.find((f) => f.id === sf.facultyId);
+        if (!faculty) {
+          throw new BadRequestException(`Faculty not found: ${sf.facultyId}`);
+        }
+        return {
+          facultyId: faculty.id,
+          facultyName: faculty.name,
+          department: faculty.department || '',
+          designation: sf.designation,
+          mobileNumber: sf.mobileNumber,
+        };
+      },
+    );
+
+    // Prepare PDF data
+    const pdfData: EventDocumentData = {
+      documentNumber: dto.documentNumber,
+      date: new Date().toLocaleDateString('en-IN'),
+      subject: dto.subject,
+      chapterName: user.club.name,
+      chapterCode: dto.chapterCode,
+      scheduleDate: dto.scheduleDate,
+      eventVenue: dto.eventVenue,
+      eventTitle: dto.eventTitle,
+      eventCategory: dto.eventCategory,
+      briefDescription: dto.briefDescription,
+      objectives: dto.objectives,
+      targetAudience: dto.targetAudience,
+      expectedParticipants: dto.expectedParticipants,
+      judges: dto.judges,
+      financialItems: dto.financialItems,
+      studentSignature: dto.studentSignature,
+      facultySignatures,
+      officeUse: {
+        totalAllocatedBudget: Number(user.club.allocatedBudget),
+        allocatedSpent: Number(user.club.allocatedSpent),
+        proposedFromSponsor: dto.officeUse.proposedFromSponsor,
+        proposedFromAllocated: dto.officeUse.proposedFromAllocated,
+      },
+      needsDirectorSignature: dto.needsDirectorSignature,
+    };
+
+    return {
+      pdfData,
+      user: user as typeof user & {
+        clubId: string;
+        club: NonNullable<typeof user.club>;
+      },
+    };
+  }
+
+  // =========================
+  // Generate PDF preview (no S3 save)
+  // =========================
+  async generateDocumentPdf(
+    userId: string,
+    dto: CreateDocumentDto,
+  ): Promise<Buffer> {
+    const { pdfData } = await this.preparePdfData(userId, dto);
+    return await generateEventPDF(pdfData);
+  }
+
+  // =========================
+  // Create Document with PDF
+  // =========================
+  async createDocument(
+    userId: string,
+    dto: CreateDocumentDto,
+    initialStatus: DocumentStatus = DocumentStatus.DRAFT,
+  ) {
+    const { pdfData, user } = await this.preparePdfData(userId, dto);
+
+    // Generate PDF
+    const pdfBuffer: Buffer = await generateEventPDF(pdfData);
+
+    // Upload PDF to S3
+    const pdfFile: Express.Multer.File = {
+      buffer: pdfBuffer,
+      mimetype: 'application/pdf',
+      originalname: `${dto.documentNumber.replace(/\//g, '_')}.pdf`,
+      size: pdfBuffer.length,
+      fieldname: 'document',
+      encoding: '7bit',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      stream: null as any,
+      destination: '',
+      filename: `${dto.documentNumber.replace(/\//g, '_')}.pdf`,
+      path: '',
+    };
+
+    const pdfKey = await this.s3.uploadDocument(pdfFile);
+
+    // Create document in database
+    const document = await this.prisma.document.create({
+      data: {
+        title: dto.eventTitle,
+        clubId: user.clubId,
+        createdById: userId,
+        status: initialStatus,
+        currentStep: initialStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
+        pdfUrl: pdfKey,
+        // Store form data for editing drafts later
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        metadata: JSON.parse(JSON.stringify(dto)),
+        // Create workflow steps
+        steps: {
+          create: [
+            { stepOrder: 1, assignedRole: UserRole.OFFICE_CLERK },
+            { stepOrder: 2, assignedRole: UserRole.CHAIRMAN_F_SW },
+            { stepOrder: 3, assignedRole: UserRole.ASSOCIATE_DEAN_SW },
+            { stepOrder: 4, assignedRole: UserRole.DEAN_SW },
+          ],
+        },
+      },
+      include: {
+        steps: true,
+      },
+    });
+
+    // Log audit
+    const auditAction =
+      initialStatus === DocumentStatus.IN_PROGRESS
+        ? AuditAction.SUBMITTED
+        : AuditAction.CREATED;
+    await this.audit.log({
+      userId,
+      action: auditAction,
+      documentId: document.id,
+      meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
+    });
+
+    return {
+      message: 'Document created successfully',
+      document: {
+        id: document.id,
+        title: document.title,
+        status: document.status,
+        pdfUrl: await this.s3.getSignedUrl(pdfKey),
+      },
+    };
+  }
+
+  // =========================
+  // Update draft document
+  // =========================
+  async updateDraftDocument(
+    userId: string,
+    documentId: string,
+    dto: CreateDocumentDto,
+    newStatus: DocumentStatus = DocumentStatus.DRAFT,
+  ) {
+    // Get existing document
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        createdById: true,
+        pdfUrl: true,
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    if (document.createdById !== userId) {
+      throw new ForbiddenException(
+        'You do not have permission to update this document',
+      );
+    }
+
+    if (document.status !== DocumentStatus.DRAFT) {
+      throw new BadRequestException('Only draft documents can be updated');
+    }
+
+    // Prepare and generate new PDF
+    const { pdfData } = await this.preparePdfData(userId, dto);
+    const pdfBuffer: Buffer = await generateEventPDF(pdfData);
+
+    // Upload new PDF to S3
+    const pdfFile: Express.Multer.File = {
+      buffer: pdfBuffer,
+      mimetype: 'application/pdf',
+      originalname: `${dto.documentNumber.replace(/\//g, '_')}.pdf`,
+      size: pdfBuffer.length,
+      fieldname: 'document',
+      encoding: '7bit',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      stream: null as any,
+      destination: '',
+      filename: `${dto.documentNumber.replace(/\//g, '_')}.pdf`,
+      path: '',
+    };
+
+    const newPdfKey = await this.s3.uploadDocument(pdfFile);
+
+    // Delete old PDF from S3
+    if (document.pdfUrl) {
+      await this.s3.deleteFile(document.pdfUrl);
+    }
+
+    // Update document in database
+    const updatedDocument = await this.prisma.document.update({
+      where: { id: documentId },
+      data: {
+        title: dto.eventTitle,
+        pdfUrl: newPdfKey,
+        status: newStatus,
+        currentStep: newStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        metadata: JSON.parse(JSON.stringify(dto)),
+        updatedAt: new Date(),
+      },
+    });
+
+    // Log audit
+    const auditAction =
+      newStatus === DocumentStatus.IN_PROGRESS
+        ? AuditAction.SUBMITTED
+        : AuditAction.CREATED; // Using CREATED for draft updates since we removed UPDATED
+    await this.audit.log({
+      userId,
+      action: auditAction,
+      documentId: document.id,
+      meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
+    });
+
+    return {
+      message: 'Document updated successfully',
+      document: {
+        id: updatedDocument.id,
+        title: updatedDocument.title,
+        status: updatedDocument.status,
+        pdfUrl: await this.s3.getSignedUrl(newPdfKey),
+      },
+    };
+  }
+
+  // =========================
+  // Delete draft document
+  // =========================
+  async deleteDraftDocument(userId: string, documentId: string) {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        createdById: true,
+        pdfUrl: true,
+        title: true,
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    if (document.createdById !== userId) {
+      throw new ForbiddenException(
+        'You do not have permission to delete this document',
+      );
+    }
+
+    if (document.status !== DocumentStatus.DRAFT) {
+      throw new BadRequestException('Only draft documents can be deleted');
+    }
+
+    // Delete PDF from S3
+    if (document.pdfUrl) {
+      await this.s3.deleteFile(document.pdfUrl);
+    }
+
+    // Delete document and its steps (cascade)
+    await this.prisma.document.delete({
+      where: { id: documentId },
+    });
+
+    // Log audit
+    await this.audit.log({
+      userId,
+      action: 'DELETED' as AuditAction,
+      documentId: document.id,
+      meta: { title: document.title, status: document.status },
+    });
+
+    return {
+      message: 'Document deleted successfully',
+    };
+  }
+
+  // =========================
+  // Submit draft document
+  // =========================
+  async submitDraftDocument(userId: string, documentId: string) {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        createdById: true,
+        title: true,
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    if (document.createdById !== userId) {
+      throw new ForbiddenException(
+        'You do not have permission to submit this document',
+      );
+    }
+
+    if (document.status !== DocumentStatus.DRAFT) {
+      throw new BadRequestException('Only draft documents can be submitted');
+    }
+
+    // Update status to IN_PROGRESS
+    const updated = await this.prisma.document.update({
+      where: { id: documentId },
+      data: {
+        status: DocumentStatus.IN_PROGRESS,
+      },
+    });
+
+    // Log audit
+    await this.audit.log({
+      userId,
+      action: AuditAction.SUBMITTED,
+      documentId: document.id,
+      meta: { title: document.title },
+    });
+
+    return {
+      message: 'Document submitted successfully',
+      document: {
+        id: updated.id,
+        title: updated.title,
+        status: updated.status,
+      },
     };
   }
 }

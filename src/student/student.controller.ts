@@ -1,14 +1,19 @@
 import {
   Controller,
   Get,
+  Post,
+  Body,
   UseGuards,
   Req,
   Query,
   Param,
   Patch,
+  Delete,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { StudentService } from './student.service';
@@ -16,7 +21,9 @@ import { JwtAuthGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole, DocumentStatus } from '@prisma/client';
-import type { Request } from 'express';
+import { CreateDocumentDto } from './dto/create-document.dto';
+import type { Request, Response } from 'express';
+import { Readable } from 'stream';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.STUDENT_HEAD)
@@ -46,6 +53,24 @@ export class StudentController {
   @Get('documents/:id')
   getDocumentDetails(@Req() req: Request, @Param('id') documentId: string) {
     return this.studentService.getDocumentDetails(req.user!.id, documentId);
+  }
+
+  // Stream document PDF
+  @Get('documents/:id/pdf')
+  async streamDocumentPdf(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const stream = await this.studentService.streamDocumentPdf(
+      req.user!.id,
+      documentId,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="document-${documentId}.pdf"`,
+    });
+    return new StreamableFile(stream);
   }
 
   // Dashboard stats
@@ -87,5 +112,69 @@ export class StudentController {
   @Get('signature')
   getSignature(@Req() req: Request) {
     return this.studentService.getSignature(req.user!.id);
+  }
+
+  // Preview document PDF without saving
+  @Post('documents/preview')
+  async previewDocument(
+    @Req() req: Request,
+    @Body() dto: CreateDocumentDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const pdfBuffer = await this.studentService.generateDocumentPdf(
+      req.user!.id,
+      dto,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'inline; filename="preview.pdf"',
+    });
+    return new StreamableFile(Readable.from(pdfBuffer));
+  }
+
+  // Create new document with PDF generation
+  @Post('documents')
+  createDocument(
+    @Req() req: Request,
+    @Body() dto: CreateDocumentDto,
+    @Query('status') status?: DocumentStatus,
+  ) {
+    const initialStatus =
+      status === DocumentStatus.IN_PROGRESS
+        ? DocumentStatus.IN_PROGRESS
+        : DocumentStatus.DRAFT;
+    return this.studentService.createDocument(req.user!.id, dto, initialStatus);
+  }
+
+  // Update draft document
+  @Patch('documents/:id')
+  updateDraftDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: CreateDocumentDto,
+    @Query('status') status?: DocumentStatus,
+  ) {
+    const newStatus =
+      status === DocumentStatus.IN_PROGRESS
+        ? DocumentStatus.IN_PROGRESS
+        : DocumentStatus.DRAFT;
+    return this.studentService.updateDraftDocument(
+      req.user!.id,
+      documentId,
+      dto,
+      newStatus,
+    );
+  }
+
+  // Delete draft document
+  @Delete('documents/:id')
+  deleteDocument(@Req() req: Request, @Param('id') documentId: string) {
+    return this.studentService.deleteDraftDocument(req.user!.id, documentId);
+  }
+
+  // Submit draft document (move to IN_PROGRESS)
+  @Patch('documents/:id/submit')
+  submitDocument(@Req() req: Request, @Param('id') documentId: string) {
+    return this.studentService.submitDraftDocument(req.user!.id, documentId);
   }
 }

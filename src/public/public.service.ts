@@ -29,6 +29,8 @@ export class PublicService {
       select: {
         id: true,
         name: true,
+        email: true,
+        department: true,
       },
       orderBy: {
         name: 'asc',

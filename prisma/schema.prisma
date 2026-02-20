@@ -51,6 +51,7 @@ enum AuditAction {
   REJECTED
   SKIPPED_ON_LEAVE
   FILLED_FINANCIAL_TABLE
+  DELETED
 
   // Club lifecycle
   CLUB_CREATED
@@ -126,6 +127,9 @@ model Document {
   currentStep Int            @default(1)
 
   pdfUrl String
+  
+  // Store original form data for editing drafts
+  metadata Json?
 
   club      Club @relation(fields: [clubId], references: [id])
   createdBy User @relation("CreatedBy", fields: [createdById], references: [id])

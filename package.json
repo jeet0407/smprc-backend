@@ -6,7 +6,8 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && npm run copy:assets",
+    "copy:assets": "node -e \"const fs = require('fs'); const path = require('path'); const src = 'src/student/pdf/header.png'; const dest = 'dist/student/pdf/header.png'; fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(src, dest);\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -32,6 +33,7 @@
     "@nestjs/platform-express": "^11.1.14",
     "@nestjs/throttler": "^6.5.0",
     "@prisma/client": "^6.19.2",
+    "@react-pdf/renderer": "^4.3.2",
     "@upstash/redis": "^1.36.2",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",

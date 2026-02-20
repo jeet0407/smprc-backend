@@ -9,6 +9,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import sharp from 'sharp';
 import { removeBackground } from '@imgly/background-removal-node';
+import { Readable } from 'stream';
 
 import {
   SIGNATURE_ALLOWED_TYPES,
@@ -163,5 +164,32 @@ export class S3Service {
     return getSignedUrl(this.s3, command, {
       expiresIn: 60 * 5,
     });
+  }
+
+  // ==============================
+  // GET FILE STREAM
+  // ==============================
+  async getFileStream(key: string): Promise<Readable> {
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+    });
+
+    const response = await this.s3.send(command);
+    
+    // AWS SDK v3 returns Body as a web stream or readable stream
+    const body = response.Body;
+    
+    if (!body) {
+      throw new BadRequestException('File stream is empty');
+    }
+
+    // If it's already a Readable stream, return it
+    if (body instanceof Readable) {
+      return body;
+    }
+
+    // Convert web stream to Node.js Readable stream if needed
+    return body as unknown as Readable;
   }
 }
