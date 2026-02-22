@@ -13,14 +13,18 @@ export const OfficeUseTable: React.FC<OfficeUseTableProps> = ({ data }) => {
   const {
     totalAllocatedBudget,
     allocatedSpent,
+    sponsorBudget,
     proposedFromSponsor,
     proposedFromAllocated,
   } = data;
-  const balance =
-    totalAllocatedBudget -
-    allocatedSpent -
-    proposedFromAllocated +
-    (totalAllocatedBudget - allocatedSpent - proposedFromSponsor);
+
+  // Balance = Remaining Allocated + Remaining Sponsor
+  // Remaining Allocated = Total Allocated - Already Spent - Proposed from Allocated
+  // Remaining Sponsor = Sponsor Budget - Proposed from Sponsor
+  const remainingAllocated =
+    totalAllocatedBudget - allocatedSpent - proposedFromAllocated;
+  const remainingSponsor = sponsorBudget - proposedFromSponsor;
+  const balance = remainingAllocated + remainingSponsor;
 
   const rows = [
     {

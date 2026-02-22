@@ -80,6 +80,9 @@ export class CreateDocumentDto {
   scheduleDate: string;
 
   @IsString()
+  scheduleDateRaw: string;
+
+  @IsString()
   @IsNotEmpty()
   eventVenue: string;
 

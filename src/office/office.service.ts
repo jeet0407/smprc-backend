@@ -24,6 +24,40 @@ export class OfficeService {
     private s3: S3Service,
   ) {}
 
+  // =========================
+  // Profile
+  // =========================
+  async getProfile(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        signatureUrl: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Office user not found');
+    }
+
+    const officeRoles: UserRole[] = [
+      UserRole.OFFICE_CLERK,
+      UserRole.CHAIRMAN_F_SW,
+      UserRole.ASSOCIATE_DEAN_SW,
+      UserRole.DEAN_SW,
+    ];
+
+    if (!officeRoles.includes(user.role)) {
+      throw new NotFoundException('Office user not found');
+    }
+
+    return user;
+  }
+
   async getClubsWithBudget(limit: number, offset: number) {
     const clubs = await this.prisma.club.findMany({
       orderBy: { name: 'asc' },
@@ -164,7 +198,7 @@ export class OfficeService {
     return {
       ...updatedClub,
       message: isNewAllocation
-        ? 'New academic year budget allocated. Allocated spent has been reset to ₹0.'
+        ? 'New academic year budget allocated. Allocated spent has been reset to Rs 0.'
         : 'Budget updated successfully.',
     };
   }

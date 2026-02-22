@@ -19,7 +19,6 @@ async function bootstrap() {
     }),
   );
 
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-call
   app.use(cookieParser());
 
   await app.listen(process.env.PORT ?? 4000);

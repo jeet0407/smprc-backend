@@ -463,6 +463,7 @@ export class StudentService {
       officeUse: {
         totalAllocatedBudget: Number(user.club.allocatedBudget),
         allocatedSpent: Number(user.club.allocatedSpent),
+        sponsorBudget: Number(user.club.sponsorBudget),
         proposedFromSponsor: dto.officeUse.proposedFromSponsor,
         proposedFromAllocated: dto.officeUse.proposedFromAllocated,
       },

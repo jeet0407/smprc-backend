@@ -23,6 +23,7 @@ export interface StudentSignatureData {
 export interface OfficeUseData {
   totalAllocatedBudget: number;
   allocatedSpent: number;
+  sponsorBudget: number;
   proposedFromSponsor: number;
   proposedFromAllocated: number;
 }

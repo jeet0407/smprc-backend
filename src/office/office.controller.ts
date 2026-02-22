@@ -24,6 +24,18 @@ import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
 export class OfficeController {
   constructor(private office: OfficeService) {}
 
+  // Get office user profile
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('profile')
+  getProfile(@Req() req: Express.Request) {
+    return this.office.getProfile(req.user!.id);
+  }
+
   // All office roles can view clubs with budget info
   @Roles(
     UserRole.OFFICE_CLERK,

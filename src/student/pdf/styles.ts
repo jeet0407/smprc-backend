@@ -13,13 +13,13 @@ export const styles = StyleSheet.create({
     width: '100%',
     marginBottom: 10,
   },
-  
+
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 15,
   },
-  
+
   headerText: {
     fontSize: 10,
   },
@@ -102,7 +102,7 @@ export const styles = StyleSheet.create({
   },
 
   signatureSpace: {
-    height: 50,
+    height: 90,
     borderBottom: '1 solid #000',
     marginBottom: 5,
   },
