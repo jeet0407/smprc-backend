@@ -6,9 +6,9 @@ interface ApprovalSignaturesProps {
   needsDirectorSignature: boolean;
 }
 
-export const ApprovalSignatures: React.FC<ApprovalSignaturesProps> = ({
+export const ApprovalSignatures = ({
   needsDirectorSignature,
-}) => {
+}: ApprovalSignaturesProps): React.ReactElement => {
   return (
     <View wrap={false}>
       {/* Three approval signatures */}
@@ -26,7 +26,9 @@ export const ApprovalSignatures: React.FC<ApprovalSignaturesProps> = ({
         <View style={styles.approvalBlock}>
           <Text style={styles.approvalText}>Approved / Not Approved</Text>
           <Text style={styles.approvalName}>Dr. Sanjay R. Patel</Text>
-          <Text style={styles.approvalDesignation}>Dean (Students Welfare)</Text>
+          <Text style={styles.approvalDesignation}>
+            Dean (Students Welfare)
+          </Text>
         </View>
       </View>
 
