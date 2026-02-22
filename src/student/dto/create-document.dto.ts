@@ -85,7 +85,6 @@ export class CreateDocumentDto {
   @IsString()
   @IsNotEmpty()
   eventVenue: string;
-
   @IsString()
   @IsNotEmpty()
   eventTitle: string;

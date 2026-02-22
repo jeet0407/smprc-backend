@@ -13,7 +13,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { RedisModule } from './redis/redis.module';
 import { EmailModule } from './email/email.module';
-import { PrismaService } from './prisma/prisma.service';
+import { PrismaModule } from './prisma/prisma.module';
 import { SecurityModule } from './security/security.module';
 
 @Module({
@@ -29,6 +29,7 @@ import { SecurityModule } from './security/security.module';
       },
     ]),
 
+    PrismaModule,
     RedisModule,
     EmailModule,
     SecurityModule,
@@ -43,7 +44,6 @@ import { SecurityModule } from './security/security.module';
   controllers: [AppController],
   providers: [
     AppService,
-    PrismaService,
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,

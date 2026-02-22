@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from './audit.service';
 
 @Module({
-  providers: [AuditService, PrismaService],
+  providers: [AuditService],
   exports: [AuditService],
 })
 export class AuditModule {}
