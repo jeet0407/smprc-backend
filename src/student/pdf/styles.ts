@@ -51,23 +51,33 @@ export const styles = StyleSheet.create({
     minHeight: 24,
   },
 
-  // Two column table
+  // Three column table (label : value)
   labelCell: {
-    width: '35%',
+    width: '40%',
     borderRight: '1 solid #000',
     padding: 6,
     fontSize: 9,
     fontWeight: 'bold',
   },
 
+  colonCell: {
+    width: '5%',
+    borderRight: '1 solid #000',
+    padding: 6,
+    fontSize: 9,
+    textAlign: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
   valueCell: {
-    width: '65%',
+    width: '55%',
     padding: 6,
     fontSize: 9,
   },
 
   valueCellMultiline: {
-    width: '65%',
+    width: '55%',
     padding: 6,
     fontSize: 9,
     minHeight: 50,

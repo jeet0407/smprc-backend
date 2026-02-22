@@ -40,7 +40,7 @@ export interface EventDocumentData {
   scheduleDate: string;
   eventVenue: string;
 
-  // Section 2: Event Information
+  // Section 2: About the Event
   eventTitle: string;
   eventCategory: string;
   briefDescription: string;

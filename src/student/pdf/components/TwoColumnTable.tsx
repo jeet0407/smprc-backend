@@ -13,7 +13,14 @@ interface TwoColumnTableProps {
   rows: TwoColumnRow[];
 }
 
-export const TwoColumnTable: React.FC<TwoColumnTableProps> = ({ heading, rows }) => {
+/* eslint-disable @typescript-eslint/no-unsafe-return */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access */
+/* eslint-disable @typescript-eslint/no-unsafe-call */
+export const TwoColumnTable: React.FC<TwoColumnTableProps> = ({
+  heading,
+  rows,
+}) => {
   return (
     <View style={styles.tableContainer} wrap={false}>
       {heading && (
@@ -24,11 +31,21 @@ export const TwoColumnTable: React.FC<TwoColumnTableProps> = ({ heading, rows })
       {rows.map((row, index) => {
         const isLast = index === rows.length - 1;
         return (
-          <View key={index} style={isLast ? styles.tableRowLast : styles.tableRow}>
+          <View
+            key={index}
+            style={isLast ? styles.tableRowLast : styles.tableRow}
+          >
             <View style={styles.labelCell}>
               <Text>{row.label}</Text>
             </View>
-            <View style={row.multiline ? styles.valueCellMultiline : styles.valueCell}>
+            <View style={styles.colonCell}>
+              <Text>:</Text>
+            </View>
+            <View
+              style={
+                row.multiline ? styles.valueCellMultiline : styles.valueCell
+              }
+            >
               <Text>{row.value}</Text>
             </View>
           </View>

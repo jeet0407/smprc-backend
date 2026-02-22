@@ -64,6 +64,9 @@ export const OfficeUseTable: React.FC<OfficeUseTableProps> = ({ data }) => {
             <View style={styles.labelCell}>
               <Text>{row.label}</Text>
             </View>
+            <View style={styles.colonCell}>
+              <Text>:</Text>
+            </View>
             <View style={styles.valueCell}>
               <Text>{row.value}</Text>
             </View>

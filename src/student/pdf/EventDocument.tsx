@@ -88,9 +88,9 @@ export const EventDocument: React.FC<EventDocumentProps> = ({ data }) => {
           ]}
         />
 
-        {/* SECTION 2 - Event Information */}
+        {/* SECTION 2 - About the Event */}
         <TwoColumnTable
-          heading="Event Information"
+          heading="About the Event"
           rows={[
             { label: 'Title of the event', value: data.eventTitle },
             { label: 'Category of the Event', value: data.eventCategory },
