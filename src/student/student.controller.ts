@@ -22,6 +22,12 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole, DocumentStatus } from '@prisma/client';
 import { CreateDocumentDto } from './dto/create-document.dto';
+import { SubmitDocumentDto } from './dto/submit-document.dto';
+import { ApproveDocumentDto } from './dto/approve-document.dto';
+import { RejectDocumentDto } from './dto/reject-document.dto';
+import { DocumentSubmissionService } from './services/document-submission.service';
+import { ApprovalService } from './services/approval.service';
+import { RejectionService } from './services/rejection.service';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 
@@ -29,7 +35,12 @@ import { Readable } from 'stream';
 @Roles(UserRole.STUDENT_HEAD)
 @Controller('student')
 export class StudentController {
-  constructor(private readonly studentService: StudentService) {}
+  constructor(
+    private readonly studentService: StudentService,
+    private readonly documentSubmission: DocumentSubmissionService,
+    private readonly approvalService: ApprovalService,
+    private readonly rejectionService: RejectionService,
+  ) {}
 
   // Profile
   @Get('profile')
@@ -172,9 +183,43 @@ export class StudentController {
     return this.studentService.deleteDraftDocument(req.user!.id, documentId);
   }
 
-  // Submit draft document (move to IN_PROGRESS)
-  @Patch('documents/:id/submit')
-  submitDocument(@Req() req: Request, @Param('id') documentId: string) {
-    return this.studentService.submitDraftDocument(req.user!.id, documentId);
+  // Submit draft document for approval workflow (with signature)
+  @Post('documents/submit')
+  submitDocument(@Req() req: Request, @Body() dto: SubmitDocumentDto) {
+    return this.documentSubmission.submitDocument(req.user!.id, dto);
+  }
+
+  // Approve document at current step (adds signature)
+  @Post('documents/:id/approve')
+  approveDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: ApproveDocumentDto,
+  ) {
+    return this.approvalService.approveDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
+  }
+
+  // Reject document at current step (no signature, feedback required)
+  @Post('documents/:id/reject')
+  rejectDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: RejectDocumentDto,
+  ) {
+    return this.rejectionService.rejectDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
+  }
+
+  // Get rejection details for a document
+  @Get('documents/:id/rejection')
+  getRejectionDetails(@Param('id') documentId: string) {
+    return this.rejectionService.getRejectionDetails(documentId);
   }
 }

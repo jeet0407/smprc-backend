@@ -167,6 +167,35 @@ export class S3Service {
   }
 
   // ==============================
+  // GET FILE BUFFER (direct S3 download)
+  // ==============================
+  async getFileBuffer(key: string): Promise<Uint8Array> {
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+    });
+
+    try {
+      const response = await this.s3.send(command);
+      const body = response.Body;
+
+      if (!body) {
+        throw new BadRequestException('File body is empty');
+      }
+
+      // AWS SDK v3 Body implements transformToByteArray()
+      const bytes = await body.transformToByteArray();
+      return new Uint8Array(bytes);
+    } catch (error: unknown) {
+      const s3Error = error as { Code?: string; name?: string };
+      if (s3Error.Code === 'NoSuchKey' || s3Error.name === 'NoSuchKey') {
+        throw new BadRequestException('File not found in storage');
+      }
+      throw error;
+    }
+  }
+
+  // ==============================
   // GET FILE STREAM
   // ==============================
   async getFileStream(key: string): Promise<Readable> {
@@ -175,21 +204,33 @@ export class S3Service {
       Key: key,
     });
 
-    const response = await this.s3.send(command);
-    
-    // AWS SDK v3 returns Body as a web stream or readable stream
-    const body = response.Body;
-    
-    if (!body) {
-      throw new BadRequestException('File stream is empty');
-    }
+    try {
+      const response = await this.s3.send(command);
 
-    // If it's already a Readable stream, return it
-    if (body instanceof Readable) {
-      return body;
-    }
+      // AWS SDK v3 returns Body as a web stream or readable stream
+      const body = response.Body;
 
-    // Convert web stream to Node.js Readable stream if needed
-    return body as unknown as Readable;
+      if (!body) {
+        throw new BadRequestException('File stream is empty');
+      }
+
+      // If it's already a Readable stream, return it
+      if (body instanceof Readable) {
+        return body;
+      }
+
+      // Convert web stream to Node.js Readable stream if needed
+      return body as unknown as Readable;
+    } catch (error: unknown) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'Code' in error &&
+        error.Code === 'NoSuchKey'
+      ) {
+        throw new BadRequestException('File not found in storage');
+      }
+      throw error;
+    }
   }
 }

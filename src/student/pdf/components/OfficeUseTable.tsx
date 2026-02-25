@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text } from '@react-pdf/renderer';
 import { styles } from '../styles';
+import { PdfSignatureAnchor } from './PdfSignatureAnchor';
 import type { OfficeUseData } from '../types';
 
 interface OfficeUseTableProps {
@@ -75,7 +76,9 @@ export const OfficeUseTable: React.FC<OfficeUseTableProps> = ({ data }) => {
       })}
       {/* Signature area */}
       <View style={{ borderTop: '1 solid #000', padding: 10 }}>
-        <View style={styles.signatureSpace} />
+        <View style={styles.signatureSpace}>
+          <PdfSignatureAnchor slotKey="office_clerk_signature" />
+        </View>
         <Text style={styles.signatureLabel}>Signature (Office Clerk)</Text>
       </View>
     </View>

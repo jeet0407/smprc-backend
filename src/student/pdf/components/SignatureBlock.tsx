@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text } from '@react-pdf/renderer';
 import { styles } from '../styles';
+import { PdfSignatureAnchor } from './PdfSignatureAnchor';
 
 interface SignatureField {
   label: string;
@@ -10,11 +11,13 @@ interface SignatureField {
 interface SignatureBlockProps {
   title?: string;
   fields: SignatureField[];
+  slotKey: string; // Added for anchor-based signatures
 }
 
 export const SignatureBlock = ({
   title,
   fields,
+  slotKey,
 }: SignatureBlockProps): React.ReactElement => {
   return (
     <View style={styles.signatureContainer} wrap={false}>
@@ -23,7 +26,10 @@ export const SignatureBlock = ({
           {title}
         </Text>
       )}
-      <View style={styles.signatureSpace} />
+      <View style={styles.signatureSpace}>
+        {/* Invisible anchor marker for signature placement */}
+        <PdfSignatureAnchor slotKey={slotKey} />
+      </View>
       {fields.map(
         (field: SignatureField, index: number): React.ReactElement => {
           return (

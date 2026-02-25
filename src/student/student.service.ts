@@ -14,6 +14,11 @@ import {
   type EventDocumentData,
   type FacultySignatureData,
 } from './pdf';
+import { PdfAnchorLocatorService } from './services/pdf-anchor-locator.service';
+import {
+  SignatureEmbeddingService,
+  type SignatureCoordinates,
+} from './services/signature-embedding.service';
 import { Readable } from 'stream';
 
 @Injectable()
@@ -22,6 +27,8 @@ export class StudentService {
     private prisma: PrismaService,
     private s3: S3Service,
     private audit: AuditService,
+    private anchorLocator: PdfAnchorLocatorService,
+    private signatureEmbedding: SignatureEmbeddingService,
   ) {}
 
   // =========================
@@ -35,6 +42,7 @@ export class StudentService {
         name: true,
         email: true,
         role: true,
+        signatureUrl: true,
         createdAt: true,
         club: {
           select: {
@@ -480,6 +488,70 @@ export class StudentService {
   }
 
   // =========================
+  // Embed student signature into PDF buffer
+  // =========================
+  private async embedStudentSignatureIntoPdf(
+    pdfBuffer: Buffer,
+    userId: string,
+  ): Promise<Buffer> {
+    // Check if user has a signature uploaded
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { signatureUrl: true },
+    });
+
+    if (!user?.signatureUrl) {
+      // No signature uploaded — return unsigned PDF
+      return pdfBuffer;
+    }
+
+    try {
+      // Detect student_signature anchor in the PDF
+      const pdfUint8 = new Uint8Array(pdfBuffer);
+      const anchorPositions =
+        await this.anchorLocator.findAnchorPositions(pdfUint8);
+
+      const studentAnchor = anchorPositions.get('student_signature');
+      if (!studentAnchor) {
+        // No anchor found — return unsigned PDF
+        console.warn(
+          'student_signature anchor not found in PDF, skipping embedding',
+        );
+        return pdfBuffer;
+      }
+
+      const coords: SignatureCoordinates = {
+        page: studentAnchor.page,
+        x: studentAnchor.x,
+        y: studentAnchor.y,
+        width: studentAnchor.width,
+        height: studentAnchor.height,
+      };
+
+      // Download student signature image from S3
+      const signatureImageBuffer = await this.s3.getFileBuffer(
+        user.signatureUrl,
+      );
+
+      // Embed signature at the detected coordinates
+      const signedPdf =
+        await this.signatureEmbedding.embedSignatureAtCoordinates(
+          pdfUint8,
+          signatureImageBuffer,
+          coords,
+        );
+
+      return Buffer.from(signedPdf);
+    } catch (error) {
+      console.error(
+        'Failed to embed student signature, saving unsigned PDF:',
+        error,
+      );
+      return pdfBuffer;
+    }
+  }
+
+  // =========================
   // Generate PDF preview (no S3 save)
   // =========================
   async generateDocumentPdf(
@@ -501,7 +573,13 @@ export class StudentService {
     const { pdfData, user } = await this.preparePdfData(userId, dto);
 
     // Generate PDF
-    const pdfBuffer: Buffer = await generateEventPDF(pdfData);
+    const rawPdfBuffer: Buffer = await generateEventPDF(pdfData);
+
+    // Embed student signature into PDF for draft persistence
+    const pdfBuffer = await this.embedStudentSignatureIntoPdf(
+      rawPdfBuffer,
+      userId,
+    );
 
     // Upload PDF to S3
     const pdfFile: Express.Multer.File = {
@@ -547,17 +625,15 @@ export class StudentService {
       },
     });
 
-    // Log audit
-    const auditAction =
-      initialStatus === DocumentStatus.IN_PROGRESS
-        ? AuditAction.SUBMITTED
-        : AuditAction.CREATED;
-    await this.audit.log({
-      userId,
-      action: auditAction,
-      documentId: document.id,
-      meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
-    });
+    // Log audit only when submitting (not for drafts)
+    if (initialStatus === DocumentStatus.IN_PROGRESS) {
+      await this.audit.log({
+        userId,
+        action: AuditAction.SUBMITTED,
+        documentId: document.id,
+        meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
+      });
+    }
 
     return {
       message: 'Document created successfully',
@@ -606,7 +682,13 @@ export class StudentService {
 
     // Prepare and generate new PDF
     const { pdfData } = await this.preparePdfData(userId, dto);
-    const pdfBuffer: Buffer = await generateEventPDF(pdfData);
+    const rawPdfBuffer: Buffer = await generateEventPDF(pdfData);
+
+    // Re-embed student signature into the regenerated PDF
+    const pdfBuffer = await this.embedStudentSignatureIntoPdf(
+      rawPdfBuffer,
+      userId,
+    );
 
     // Upload new PDF to S3
     const pdfFile: Express.Multer.File = {
@@ -644,17 +726,15 @@ export class StudentService {
       },
     });
 
-    // Log audit
-    const auditAction =
-      newStatus === DocumentStatus.IN_PROGRESS
-        ? AuditAction.SUBMITTED
-        : AuditAction.CREATED; // Using CREATED for draft updates since we removed UPDATED
-    await this.audit.log({
-      userId,
-      action: auditAction,
-      documentId: document.id,
-      meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
-    });
+    // Log audit only when submitting (not for draft updates)
+    if (newStatus === DocumentStatus.IN_PROGRESS) {
+      await this.audit.log({
+        userId,
+        action: AuditAction.SUBMITTED,
+        documentId: document.id,
+        meta: { documentNumber: dto.documentNumber, title: dto.eventTitle },
+      });
+    }
 
     return {
       message: 'Document updated successfully',
@@ -696,23 +776,34 @@ export class StudentService {
       throw new BadRequestException('Only draft documents can be deleted');
     }
 
-    // Delete PDF from S3
+    // Delete PDF from S3 (ignore errors if file doesn't exist)
     if (document.pdfUrl) {
-      await this.s3.deleteFile(document.pdfUrl);
+      try {
+        await this.s3.deleteFile(document.pdfUrl);
+      } catch {
+        // Ignore errors if file doesn't exist, it's already gone
+      }
     }
 
-    // Delete document and its steps (cascade)
-    await this.prisma.document.delete({
-      where: { id: documentId },
+    // Delete document and its related records in a transaction
+    await this.prisma.$transaction(async (tx) => {
+      // Delete DocumentFlowStep records
+      await tx.documentFlowStep.deleteMany({
+        where: { documentId },
+      });
+
+      // Delete DocumentSlot records
+      await tx.documentSlot.deleteMany({
+        where: { documentId },
+      });
+
+      // Delete the document itself
+      await tx.document.delete({
+        where: { id: documentId },
+      });
     });
 
-    // Log audit
-    await this.audit.log({
-      userId,
-      action: 'DELETED' as AuditAction,
-      documentId: document.id,
-      meta: { title: document.title, status: document.status },
-    });
+    // No audit log for draft deletion
 
     return {
       message: 'Document deleted successfully',

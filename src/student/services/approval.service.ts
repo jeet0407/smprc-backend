@@ -1,0 +1,344 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { S3Service } from '../../s3/s3.service';
+import { AuditService } from '../../audit/audit.service';
+import {
+  SignatureEmbeddingService,
+  SignatureCoordinates,
+} from './signature-embedding.service';
+import { SlotGeneratorService } from './slot-generator.service';
+import {
+  DocumentStatus,
+  StepStatus,
+  UserRole,
+  AuditAction,
+} from '@prisma/client';
+
+@Injectable()
+export class ApprovalService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+    private readonly audit: AuditService,
+    private readonly signatureEmbedding: SignatureEmbeddingService,
+    private readonly slotGenerator: SlotGeneratorService,
+  ) {}
+
+  /**
+   * Approve a document at the current workflow step
+   * Embeds approver's signature and advances workflow
+   *
+   * @param userId - Approver's user ID
+   * @param documentId - Document to approve
+   * @param feedback - Optional approval feedback
+   */
+  async approveDocument(
+    userId: string,
+    documentId: string,
+    feedback?: string,
+  ): Promise<{
+    message: string;
+    document: {
+      id: string;
+      status: DocumentStatus;
+      currentStep: number;
+      isComplete: boolean;
+    };
+  }> {
+    // 1. Get user details
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        signatureUrl: true,
+        name: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.signatureUrl) {
+      throw new BadRequestException(
+        'You must upload your signature before approving documents',
+      );
+    }
+
+    // 2. Get document with current step
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        currentStep: true,
+        pdfUrl: true,
+        title: true,
+        steps: {
+          where: { stepOrder: { lte: 100 } }, // Get all steps
+          orderBy: { stepOrder: 'asc' },
+          select: {
+            id: true,
+            stepOrder: true,
+            assignedRole: true,
+            assignedUserId: true,
+            status: true,
+          },
+        },
+        slots: {
+          select: {
+            slotKey: true,
+            assignedStep: true,
+          },
+        },
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    if (document.status !== DocumentStatus.IN_PROGRESS) {
+      throw new BadRequestException(
+        `Document cannot be approved. Current status: ${document.status}`,
+      );
+    }
+
+    // 3. Find current step
+    const currentStep = document.steps.find(
+      (s) => s.stepOrder === document.currentStep,
+    );
+
+    if (!currentStep) {
+      throw new NotFoundException('Current workflow step not found');
+    }
+
+    // 4. Verify user has permission to approve this step
+    this.verifyApprovalPermission(user, currentStep);
+
+    if (currentStep.status !== StepStatus.PENDING) {
+      throw new BadRequestException(
+        `Step has already been processed. Status: ${currentStep.status}`,
+      );
+    }
+
+    // 5. Get slot key for this step
+    const facultyCount = document.steps.filter(
+      (s) => s.assignedRole === UserRole.FACULTY,
+    ).length;
+    const slotKey = this.slotGenerator.getSlotKeyForStep(
+      currentStep.stepOrder,
+      currentStep.assignedRole,
+      facultyCount,
+    );
+
+    // 6. Get signature slot coordinates from database
+    const slot = await this.prisma.documentSlot.findFirst({
+      where: {
+        documentId: documentId,
+        slotKey: slotKey,
+      },
+    });
+
+    if (!slot) {
+      throw new NotFoundException(
+        `Signature slot '${slotKey}' not found for document ${documentId}. Document may be corrupted.`,
+      );
+    }
+
+    // 7. Download current PDF
+    const pdfBuffer = await this.downloadPdfFromS3(document.pdfUrl);
+
+    // 8. Download signature
+    const signatureBuffer = await this.downloadSignature(user.signatureUrl);
+
+    // 9. Prepare signature coordinates from slot
+    const signatureCoords: SignatureCoordinates = {
+      page: slot.page,
+      x: slot.x,
+      y: slot.y,
+      width: slot.width,
+      height: slot.height,
+    };
+
+    // 10. Embed signature at stored coordinates
+    const signedPdfBuffer =
+      await this.signatureEmbedding.embedSignatureAtCoordinates(
+        pdfBuffer,
+        signatureBuffer,
+        signatureCoords,
+      );
+
+    // 11. Upload signed PDF to S3
+    const newPdfKey = await this.uploadPdfToS3(
+      signedPdfBuffer,
+      `${documentId}_step${currentStep.stepOrder}.pdf`,
+    );
+
+    // 12. Calculate next step
+    const totalSteps = document.steps.length;
+    const isLastStep = currentStep.stepOrder === totalSteps;
+    const nextStep = isLastStep ? totalSteps : document.currentStep + 1;
+    const newStatus = isLastStep
+      ? DocumentStatus.APPROVED
+      : DocumentStatus.IN_PROGRESS;
+
+    // 13. Update database (TRANSACTION - no S3 or audit)
+    const updatedDocument = await this.prisma.$transaction(async (tx) => {
+      // Update current step
+      await tx.documentFlowStep.update({
+        where: { id: currentStep.id },
+        data: {
+          status: StepStatus.APPROVED,
+          assignedUserId: userId, // Record who approved
+          feedback: feedback || null,
+          actedAt: new Date(),
+        },
+      });
+
+      // Update document
+      return tx.document.update({
+        where: { id: documentId },
+        data: {
+          status: newStatus,
+          currentStep: nextStep,
+          pdfUrl: newPdfKey,
+          updatedAt: new Date(),
+        },
+        select: {
+          id: true,
+          status: true,
+          currentStep: true,
+          title: true,
+        },
+      });
+    });
+
+    // 12. Delete old PDF from S3 (after successful transaction)
+    if (document.pdfUrl !== newPdfKey) {
+      try {
+        await this.s3.deleteFile(document.pdfUrl);
+      } catch (error) {
+        console.error('Failed to delete old PDF:', error);
+        // Non-critical, continue
+      }
+    }
+
+    // 13. Create audit log (OUTSIDE transaction)
+    await this.audit.log({
+      userId,
+      action: AuditAction.APPROVED,
+      documentId,
+      meta: {
+        title: updatedDocument.title,
+        stepOrder: currentStep.stepOrder,
+        stepName: this.slotGenerator.getStepName(
+          currentStep.stepOrder,
+          facultyCount,
+        ),
+        feedback: feedback || null,
+        isComplete: isLastStep,
+      },
+    });
+
+    return {
+      message: isLastStep
+        ? 'Document approved successfully. Workflow complete!'
+        : 'Document approved. Moved to next step.',
+      document: {
+        id: updatedDocument.id,
+        status: updatedDocument.status,
+        currentStep: updatedDocument.currentStep,
+        isComplete: isLastStep,
+      },
+    };
+  }
+
+  /**
+   * Verify user has permission to approve the current step
+   */
+  private verifyApprovalPermission(
+    user: { id: string; role: UserRole },
+    step: { assignedRole: UserRole; assignedUserId: string | null },
+  ): void {
+    // Role must match
+    if (user.role !== step.assignedRole) {
+      throw new ForbiddenException(
+        `You do not have permission to approve this step. Required role: ${step.assignedRole}`,
+      );
+    }
+
+    // For faculty steps, user must be the assigned faculty
+    if (step.assignedRole === UserRole.FACULTY) {
+      if (step.assignedUserId !== user.id) {
+        throw new ForbiddenException(
+          'You are not the assigned faculty for this step',
+        );
+      }
+    }
+
+    // For office roles, any user with that role can approve
+    // (OFFICE_CLERK, CHAIRMAN_F_SW, ASSOCIATE_DEAN_SW, DEAN_SW)
+  }
+
+  /**
+   * Download PDF from S3 (direct SDK call — no signed URL indirection)
+   */
+  private async downloadPdfFromS3(s3Key: string): Promise<Uint8Array> {
+    try {
+      return await this.s3.getFileBuffer(s3Key);
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to download PDF: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+    }
+  }
+
+  /**
+   * Download signature image from S3 (direct SDK call)
+   */
+  private async downloadSignature(s3Key: string): Promise<Uint8Array> {
+    try {
+      return await this.s3.getFileBuffer(s3Key);
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to download signature: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+    }
+  }
+
+  /**
+   * Upload PDF to S3
+   */
+  private async uploadPdfToS3(
+    pdfBuffer: Uint8Array,
+    filename: string,
+  ): Promise<string> {
+    try {
+      const multerFile: Express.Multer.File = {
+        buffer: Buffer.from(pdfBuffer),
+        mimetype: 'application/pdf',
+        originalname: filename,
+        size: pdfBuffer.length,
+        fieldname: 'document',
+        encoding: '7bit',
+        stream: null as never,
+        destination: '',
+        filename,
+        path: '',
+      };
+
+      return await this.s3.uploadDocument(multerFile);
+    } catch (error) {
+      throw new BadRequestException(
+        `Failed to upload PDF: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+    }
+  }
+}

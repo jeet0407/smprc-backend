@@ -124,6 +124,7 @@ export const EventDocument: React.FC<EventDocumentProps> = ({ data }) => {
         {/* SECTION 4 - Student Signature */}
         <SignatureBlock
           title="Student Head"
+          slotKey="student_signature"
           fields={[
             { label: 'Name', value: data.studentSignature.name },
             { label: 'Roll No', value: data.studentSignature.rollNo },

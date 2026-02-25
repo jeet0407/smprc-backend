@@ -115,6 +115,7 @@ export const styles = StyleSheet.create({
     height: 90,
     borderBottom: '1 solid #000',
     marginBottom: 5,
+    position: 'relative',
   },
 
   signatureLabel: {
