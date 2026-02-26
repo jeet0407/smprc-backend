@@ -37,7 +37,14 @@ if (typeof global.DOMMatrix === 'undefined') {
       this.m22 = this.d = 1;
       this.m41 = this.e = 0;
       this.m42 = this.f = 0;
-      this.m13 = this.m14 = this.m23 = this.m24 = this.m31 = this.m32 = this.m34 = 0;
+      this.m13 =
+        this.m14 =
+        this.m23 =
+        this.m24 =
+        this.m31 =
+        this.m32 =
+        this.m34 =
+          0;
       this.m33 = this.m44 = 1;
       this.m43 = 0;
 
@@ -115,7 +122,7 @@ if (typeof global.DOMMatrix === 'undefined') {
     inverse(): DOMMatrix {
       const det = this.m11 * this.m22 - this.m12 * this.m21;
       if (det === 0) return new DOMMatrix();
-      
+
       const result = new DOMMatrix();
       result.m11 = this.m22 / det;
       result.m12 = -this.m12 / det;

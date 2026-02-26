@@ -1,15 +1,18 @@
 import {
   Controller,
   Get,
+  Post,
   Patch,
   Param,
   Body,
   UseGuards,
   Req,
+  Res,
   Query,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  StreamableFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { OfficeService } from './office.service';
@@ -18,11 +21,20 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+import { ApprovalService } from '../student/services/approval.service';
+import { RejectionService } from '../student/services/rejection.service';
+import { ApproveDocumentDto } from '../student/dto/approve-document.dto';
+import { RejectDocumentDto } from '../student/dto/reject-document.dto';
+import type { Request, Response } from 'express';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('office')
 export class OfficeController {
-  constructor(private office: OfficeService) {}
+  constructor(
+    private office: OfficeService,
+    private approvalService: ApprovalService,
+    private rejectionService: RejectionService,
+  ) {}
 
   // Get office user profile
   @Roles(
@@ -108,6 +120,83 @@ export class OfficeController {
   @Get('documents/pending')
   getPendingDocuments(@Req() req: Express.Request) {
     return this.office.getPendingDocuments(req.user!.role);
+  }
+
+  // Get single document details (for review)
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('documents/:id')
+  getDocumentDetails(@Req() req: Request, @Param('id') documentId: string) {
+    return this.office.getDocumentDetails(req.user!.id, req.user!.role, documentId);
+  }
+
+  // Stream document PDF (for review)
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('documents/:id/pdf')
+  async streamDocumentPdf(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const stream = await this.office.streamDocumentPdf(
+      req.user!.id,
+      req.user!.role,
+      documentId,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="document-${documentId}.pdf"`,
+    });
+    return new StreamableFile(stream);
+  }
+
+  // Approve document at current step
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Post('documents/:id/approve')
+  approveDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: ApproveDocumentDto,
+  ) {
+    return this.approvalService.approveDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
+  }
+
+  // Reject document at current step
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Post('documents/:id/reject')
+  rejectDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: RejectDocumentDto,
+  ) {
+    return this.rejectionService.rejectDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
   }
 
   // Upload signature

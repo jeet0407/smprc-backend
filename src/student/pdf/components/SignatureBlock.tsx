@@ -26,8 +26,8 @@ export const SignatureBlock = ({
           {title}
         </Text>
       )}
-      <View style={styles.signatureSpace}>
-        {/* Invisible anchor marker for signature placement */}
+      <View style={styles.signatureSpace} wrap={false}>
+        {/* Invisible anchor for signature placement */}
         <PdfSignatureAnchor slotKey={slotKey} />
       </View>
       {fields.map(

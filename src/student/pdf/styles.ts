@@ -116,6 +116,9 @@ export const styles = StyleSheet.create({
     borderBottom: '1 solid #000',
     marginBottom: 5,
     position: 'relative',
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   signatureLabel: {

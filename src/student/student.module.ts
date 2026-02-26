@@ -24,6 +24,6 @@ import {
     ApprovalService,
     RejectionService,
   ],
-  exports: [StudentService],
+  exports: [StudentService, ApprovalService, RejectionService],
 })
 export class StudentModule {}

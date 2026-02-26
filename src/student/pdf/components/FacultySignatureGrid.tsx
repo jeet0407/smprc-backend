@@ -23,7 +23,7 @@ export const FacultySignatureGrid = ({
 
           return (
             <View key={index} style={blockStyle}>
-              <View style={styles.signatureSpace}>
+              <View style={styles.signatureSpace} wrap={false}>
                 {/* Invisible anchor marker for signature placement */}
                 <PdfSignatureAnchor slotKey={slotKey} />
               </View>

@@ -1,7 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
 import { StepStatus, UserRole } from '@prisma/client';
+import { Readable } from 'stream';
 
 @Injectable()
 export class FacultyService {
@@ -224,5 +229,129 @@ export class FacultyService {
       signatureUrl: signedUrl,
       hasSignature: true,
     };
+  }
+
+  // =========================
+  // Document details (for review)
+  // =========================
+  async getDocumentDetails(facultyId: string, documentId: string) {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        club: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        createdBy: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        steps: {
+          include: {
+            assignedUser: {
+              select: {
+                id: true,
+                name: true,
+                role: true,
+              },
+            },
+          },
+          orderBy: {
+            stepOrder: 'asc',
+          },
+        },
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    // Verify this faculty is assigned to at least one step in this document
+    const isAssigned = document.steps.some(
+      (s) =>
+        s.assignedUserId === facultyId || s.assignedRole === UserRole.FACULTY,
+    );
+
+    if (!isAssigned) {
+      throw new ForbiddenException('You do not have access to this document');
+    }
+
+    // Get the step assigned to this faculty
+    const myStep = document.steps.find((s) => s.assignedUserId === facultyId);
+
+    // Convert S3 key to signed URL
+    let pdfUrl: string | null = null;
+    if (document.pdfUrl) {
+      try {
+        pdfUrl = await this.s3.getSignedUrl(document.pdfUrl);
+      } catch (error) {
+        console.error('Error generating signed URL:', error);
+        pdfUrl = document.pdfUrl;
+      }
+    }
+
+    return {
+      ...document,
+      pdfUrl,
+      myStep: myStep
+        ? {
+            stepId: myStep.id,
+            stepOrder: myStep.stepOrder,
+            status: myStep.status,
+            isCurrentStep: myStep.stepOrder === document.currentStep,
+            canAct:
+              myStep.status === StepStatus.PENDING &&
+              myStep.stepOrder === document.currentStep &&
+              document.status === 'IN_PROGRESS',
+          }
+        : null,
+    };
+  }
+
+  // =========================
+  // Stream document PDF (for review)
+  // =========================
+  async streamDocumentPdf(
+    facultyId: string,
+    documentId: string,
+  ): Promise<Readable> {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        pdfUrl: true,
+        steps: {
+          select: {
+            assignedUserId: true,
+            assignedRole: true,
+          },
+        },
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    // Verify this faculty is assigned to at least one step
+    const isAssigned = document.steps.some(
+      (s) =>
+        s.assignedUserId === facultyId || s.assignedRole === UserRole.FACULTY,
+    );
+
+    if (!isAssigned) {
+      throw new ForbiddenException('You do not have access to this document');
+    }
+
+    if (!document.pdfUrl) {
+      throw new NotFoundException('PDF not available for this document');
+    }
+
+    const stream = await this.s3.getFileStream(document.pdfUrl);
+    return stream;
   }
 }

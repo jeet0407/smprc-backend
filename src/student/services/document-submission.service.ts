@@ -223,6 +223,7 @@ export class DocumentSubmissionService {
     status: DocumentStatus;
     createdById: string;
     pdfUrl: string;
+    metadata: any;
   }> {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -231,6 +232,7 @@ export class DocumentSubmissionService {
         status: true,
         createdById: true,
         pdfUrl: true,
+        metadata: true,
       },
     });
 
@@ -252,6 +254,21 @@ export class DocumentSubmissionService {
 
     if (!document.pdfUrl) {
       throw new BadRequestException('Document PDF is missing');
+    }
+
+    // Validate event date is still at least 15 days away
+    const meta = document.metadata as Record<string, any> | null;
+    if (meta?.scheduleDateRaw) {
+      const eventDate = new Date(meta.scheduleDateRaw + 'T00:00:00');
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const minDate = new Date(today);
+      minDate.setDate(minDate.getDate() + 15);
+      if (eventDate < minDate) {
+        throw new BadRequestException(
+          'Event date must be at least 15 days from today. Please edit the document and update the date.',
+        );
+      }
     }
 
     return document;

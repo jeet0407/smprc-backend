@@ -15,7 +15,7 @@ export const ApprovalSignatures = ({
       {/* Three approval signatures */}
       <View style={styles.approvalRow}>
         <View style={styles.approvalBlock}>
-          <View style={styles.signatureSpace}>
+          <View style={styles.signatureSpace} wrap={false}>
             <PdfSignatureAnchor slotKey="chairman_signature" />
           </View>
           <Text style={styles.approvalText}>Recommended / Not Recommended</Text>
@@ -23,7 +23,7 @@ export const ApprovalSignatures = ({
           <Text style={styles.approvalDesignation}>Chairman, F & SW</Text>
         </View>
         <View style={styles.approvalBlock}>
-          <View style={styles.signatureSpace}>
+          <View style={styles.signatureSpace} wrap={false}>
             <PdfSignatureAnchor slotKey="associate_dean_signature" />
           </View>
           <Text style={styles.approvalText}>Recommended / Not Recommended</Text>
@@ -31,7 +31,7 @@ export const ApprovalSignatures = ({
           <Text style={styles.approvalDesignation}>Associate Dean (SW)</Text>
         </View>
         <View style={styles.approvalBlock}>
-          <View style={styles.signatureSpace}>
+          <View style={styles.signatureSpace} wrap={false}>
             <PdfSignatureAnchor slotKey="dean_signature" />
           </View>
           <Text style={styles.approvalText}>Approved / Not Approved</Text>

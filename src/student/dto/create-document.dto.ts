@@ -23,14 +23,14 @@ function IsAtLeast15DaysInFuture(validationOptions?: ValidationOptions) {
       validator: {
         validate(value: any) {
           if (typeof value !== 'string') return false;
-          
+
           const selectedDate = new Date(value + 'T00:00:00');
           const today = new Date();
           today.setHours(0, 0, 0, 0);
-          
+
           const minDate = new Date(today);
           minDate.setDate(minDate.getDate() + 15);
-          
+
           return selectedDate >= minDate;
         },
         defaultMessage() {

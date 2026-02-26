@@ -1,12 +1,17 @@
 import {
   Controller,
   Get,
+  Post,
   Patch,
+  Param,
+  Body,
   UseGuards,
   Req,
+  Res,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  StreamableFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../common/guards/jwt.guard';
@@ -14,12 +19,21 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { FacultyService } from './faculty.service';
+import { ApprovalService } from '../student/services/approval.service';
+import { RejectionService } from '../student/services/rejection.service';
+import { ApproveDocumentDto } from '../student/dto/approve-document.dto';
+import { RejectDocumentDto } from '../student/dto/reject-document.dto';
+import type { Request, Response } from 'express';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
 @Controller('faculty')
 export class FacultyController {
-  constructor(private facultyService: FacultyService) {}
+  constructor(
+    private facultyService: FacultyService,
+    private approvalService: ApprovalService,
+    private rejectionService: RejectionService,
+  ) {}
 
   // Get faculty profile
   @Get('profile')
@@ -78,5 +92,57 @@ export class FacultyController {
   @Get('signature')
   getSignature(@Req() req: Express.Request) {
     return this.facultyService.getSignature(req.user!.id);
+  }
+
+  // Get single document details (for review)
+  @Get('documents/:id')
+  getDocumentDetails(@Req() req: Request, @Param('id') documentId: string) {
+    return this.facultyService.getDocumentDetails(req.user!.id, documentId);
+  }
+
+  // Stream document PDF (for review)
+  @Get('documents/:id/pdf')
+  async streamDocumentPdf(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const stream = await this.facultyService.streamDocumentPdf(
+      req.user!.id,
+      documentId,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="document-${documentId}.pdf"`,
+    });
+    return new StreamableFile(stream);
+  }
+
+  // Approve document at current step
+  @Post('documents/:id/approve')
+  approveDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: ApproveDocumentDto,
+  ) {
+    return this.approvalService.approveDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
+  }
+
+  // Reject document at current step
+  @Post('documents/:id/reject')
+  rejectDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: RejectDocumentDto,
+  ) {
+    return this.rejectionService.rejectDocument(
+      req.user!.id,
+      documentId,
+      dto.feedback,
+    );
   }
 }

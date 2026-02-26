@@ -100,8 +100,8 @@ const PADDING_Y = 10;
 // Minimum dimensions to guarantee the signature image has
 // enough space even when anchor text is extremely small
 // (e.g. font-size 0.1pt).
-const MIN_SIGNATURE_WIDTH = 100;
-const MIN_SIGNATURE_HEIGHT = 40;
+const MIN_SIGNATURE_WIDTH = 140;
+const MIN_SIGNATURE_HEIGHT = 60;
 
 @Injectable()
 export class PdfAnchorLocatorService {

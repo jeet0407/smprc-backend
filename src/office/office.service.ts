@@ -2,12 +2,14 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { S3Service } from '../s3/s3.service';
 import { AuditAction, UserRole, StepStatus } from '@prisma/client';
 import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+import { Readable } from 'stream';
 
 type AuditChange = {
   field: string;
@@ -243,6 +245,9 @@ export class OfficeService {
       where: {
         assignedRole: role,
         status: StepStatus.PENDING,
+        document: {
+          status: 'IN_PROGRESS',
+        },
       },
       include: {
         document: {
@@ -270,7 +275,160 @@ export class OfficeService {
       take: limit,
     });
 
-    return steps;
+    // Only include steps that are the document's current step
+    const filtered = steps.filter(
+      (step) => step.stepOrder === step.document.currentStep,
+    );
+
+    return filtered.map((step) => ({
+      stepId: step.id,
+      stepOrder: step.stepOrder,
+      document: step.document,
+    }));
+  }
+
+  // =========================
+  // Document details (for review)
+  // =========================
+  async getDocumentDetails(
+    userId: string,
+    userRole: UserRole,
+    documentId: string,
+  ) {
+    const officeRoles: UserRole[] = [
+      UserRole.OFFICE_CLERK,
+      UserRole.CHAIRMAN_F_SW,
+      UserRole.ASSOCIATE_DEAN_SW,
+      UserRole.DEAN_SW,
+    ];
+
+    if (!officeRoles.includes(userRole)) {
+      throw new ForbiddenException('Not an office role');
+    }
+
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        club: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        createdBy: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        steps: {
+          include: {
+            assignedUser: {
+              select: {
+                id: true,
+                name: true,
+                role: true,
+              },
+            },
+          },
+          orderBy: {
+            stepOrder: 'asc',
+          },
+        },
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    // Verify this office role has a step in this document
+    const hasStep = document.steps.some((s) => s.assignedRole === userRole);
+
+    if (!hasStep) {
+      throw new ForbiddenException('You do not have access to this document');
+    }
+
+    // Get the step assigned to this office role
+    const myStep = document.steps.find((s) => s.assignedRole === userRole);
+
+    // Convert S3 key to signed URL
+    let pdfUrl: string | null = null;
+    if (document.pdfUrl) {
+      try {
+        pdfUrl = await this.s3.getSignedUrl(document.pdfUrl);
+      } catch (error) {
+        console.error('Error generating signed URL:', error);
+        pdfUrl = document.pdfUrl;
+      }
+    }
+
+    return {
+      ...document,
+      pdfUrl,
+      myStep: myStep
+        ? {
+            stepId: myStep.id,
+            stepOrder: myStep.stepOrder,
+            status: myStep.status,
+            isCurrentStep: myStep.stepOrder === document.currentStep,
+            canAct:
+              myStep.status === StepStatus.PENDING &&
+              myStep.stepOrder === document.currentStep &&
+              document.status === 'IN_PROGRESS',
+          }
+        : null,
+    };
+  }
+
+  // =========================
+  // Stream document PDF (for review)
+  // =========================
+  async streamDocumentPdf(
+    userId: string,
+    userRole: UserRole,
+    documentId: string,
+  ): Promise<Readable> {
+    const officeRoles: UserRole[] = [
+      UserRole.OFFICE_CLERK,
+      UserRole.CHAIRMAN_F_SW,
+      UserRole.ASSOCIATE_DEAN_SW,
+      UserRole.DEAN_SW,
+    ];
+
+    if (!officeRoles.includes(userRole)) {
+      throw new ForbiddenException('Not an office role');
+    }
+
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        pdfUrl: true,
+        steps: {
+          select: {
+            assignedRole: true,
+          },
+        },
+      },
+    });
+
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    // Verify this office role has a step in this document
+    const hasStep = document.steps.some((s) => s.assignedRole === userRole);
+
+    if (!hasStep) {
+      throw new ForbiddenException('You do not have access to this document');
+    }
+
+    if (!document.pdfUrl) {
+      throw new NotFoundException('PDF not available for this document');
+    }
+
+    const stream = await this.s3.getFileStream(document.pdfUrl);
+    return stream;
   }
 
   // =========================

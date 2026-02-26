@@ -6,10 +6,15 @@ interface PdfSignatureAnchorProps {
 }
 
 /**
- * TRUE CENTERED ANCHOR
+ * TRUE CENTERED ANCHOR (REACT-PDF SAFE)
  *
- * Places anchor at the geometric center of signature box.
- * This ensures signature embedding is perfectly centered.
+ * Renders as a direct flow child — NO absolute positioning.
+ * The parent signatureSpace container uses flex centering
+ * (justifyContent: 'center', alignItems: 'center') to place
+ * this anchor at the geometric center of the signature box.
+ *
+ * This approach works reliably in ALL layout contexts:
+ * full-width blocks, flex-row items (faculty grid, approval row), etc.
  */
 export const PdfSignatureAnchor = ({
   slotKey,
@@ -19,20 +24,9 @@ export const PdfSignatureAnchor = ({
   return (
     <Text
       style={{
-        position: 'absolute',
-
-        // ⭐ CENTER INSIDE BOX
-        left: '50%',
-        top: '50%',
-
-        // ⭐ SHIFT BACK HALF SIZE
-        transform: 'translate(-50%, -50%)',
-
-        // invisible but detectable
         fontSize: 0.1,
         color: 'white',
         opacity: 0.01,
-        userSelect: 'none',
       }}
     >
       {anchorText}
