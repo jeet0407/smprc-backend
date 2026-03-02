@@ -73,6 +73,8 @@ export class RejectionService {
         status: true,
         currentStep: true,
         title: true,
+        clubId: true,
+        metadata: true,
         steps: {
           where: { stepOrder: { lte: 100 } },
           orderBy: { stepOrder: 'asc' },
@@ -125,6 +127,14 @@ export class RejectionService {
     );
 
     // 7. Update database (TRANSACTION - no PDF modification)
+    // Check if budget was locked (OFFICE_CLERK step was already APPROVED)
+    const officeClerkStep = document.steps.find(
+      (s) =>
+        s.assignedRole === UserRole.OFFICE_CLERK &&
+        s.status === StepStatus.APPROVED,
+    );
+    const budgetWasLocked = !!officeClerkStep;
+
     const updatedDocument = await this.prisma.$transaction(async (tx) => {
       // Update current step to REJECTED
       await tx.documentFlowStep.update({
@@ -136,6 +146,24 @@ export class RejectionService {
           actedAt: new Date(),
         },
       });
+
+      // Unlock budget if it was locked by OFFICE_CLERK
+      if (budgetWasLocked) {
+        const meta = (document.metadata as Record<string, unknown>) || {};
+        const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+        const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
+        const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+
+        if (proposedFromSponsor > 0 || proposedFromAllocated > 0) {
+          await tx.club.update({
+            where: { id: document.clubId },
+            data: {
+              lockedSponsor: { decrement: proposedFromSponsor },
+              lockedAllocated: { decrement: proposedFromAllocated },
+            },
+          });
+        }
+      }
 
       // Update document status to REJECTED
       return tx.document.update({
@@ -167,6 +195,29 @@ export class RejectionService {
         rejectedBy: user.name,
       },
     });
+
+    // Budget unlock audit
+    if (budgetWasLocked) {
+      const meta = (document.metadata as Record<string, unknown>) || {};
+      const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+      const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
+      const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+
+      if (proposedFromSponsor > 0 || proposedFromAllocated > 0) {
+        await this.audit.log({
+          userId,
+          action: AuditAction.BUDGET_UNLOCKED,
+          documentId,
+          meta: {
+            clubId: document.clubId,
+            title: document.title,
+            unlockedFromSponsor: proposedFromSponsor,
+            unlockedFromAllocated: proposedFromAllocated,
+            reason: 'Document rejected',
+          },
+        });
+      }
+    }
 
     return {
       message: 'Document rejected successfully',

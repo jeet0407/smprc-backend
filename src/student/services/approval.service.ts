@@ -18,6 +18,7 @@ import {
   StepStatus,
   UserRole,
   AuditAction,
+  Prisma,
 } from '@prisma/client';
 
 @Injectable()
@@ -82,6 +83,8 @@ export class ApprovalService {
         currentStep: true,
         pdfUrl: true,
         title: true,
+        clubId: true,
+        metadata: true,
         steps: {
           where: { stepOrder: { lte: 100 } }, // Get all steps
           orderBy: { stepOrder: 'asc' },
@@ -207,6 +210,16 @@ export class ApprovalService {
         },
       });
 
+      // Budget locking: when OFFICE_CLERK approves, reserve proposed amounts
+      if (currentStep.assignedRole === UserRole.OFFICE_CLERK) {
+        await this.lockBudget(tx, document);
+      }
+
+      // Budget deduction: when DEAN_SW approves (last step), deduct locked amounts
+      if (isLastStep && currentStep.assignedRole === UserRole.DEAN_SW) {
+        await this.deductBudget(tx, document);
+      }
+
       // Update document
       return tx.document.update({
         where: { id: documentId },
@@ -251,6 +264,39 @@ export class ApprovalService {
         isComplete: isLastStep,
       },
     });
+
+    // Budget audit logging
+    if (currentStep.assignedRole === UserRole.OFFICE_CLERK) {
+      const meta = (document.metadata as Record<string, unknown>) || {};
+      const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+      await this.audit.log({
+        userId,
+        action: AuditAction.BUDGET_LOCKED,
+        documentId,
+        meta: {
+          clubId: document.clubId,
+          title: document.title,
+          proposedFromSponsor: Number(officeUse.proposedFromSponsor ?? 0),
+          proposedFromAllocated: Number(officeUse.proposedFromAllocated ?? 0),
+        },
+      });
+    }
+
+    if (isLastStep && currentStep.assignedRole === UserRole.DEAN_SW) {
+      const meta = (document.metadata as Record<string, unknown>) || {};
+      const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+      await this.audit.log({
+        userId,
+        action: AuditAction.BUDGET_DEDUCTED,
+        documentId,
+        meta: {
+          clubId: document.clubId,
+          title: document.title,
+          deductedFromSponsor: Number(officeUse.proposedFromSponsor ?? 0),
+          deductedFromAllocated: Number(officeUse.proposedFromAllocated ?? 0),
+        },
+      });
+    }
 
     // 14. Notify next faculty via email if the next step is assigned to a faculty (non-blocking)
     if (!isLastStep) {
@@ -314,6 +360,82 @@ export class ApprovalService {
       clubName: document?.club?.name || 'Unknown Club',
       submittedBy: document?.createdBy?.name || 'Unknown',
       documentId,
+    });
+  }
+
+  /**
+   * Lock (reserve) budget amounts when OFFICE_CLERK approves
+   */
+  private async lockBudget(
+    tx: Prisma.TransactionClient,
+    document: { clubId: string; metadata: unknown },
+  ): Promise<void> {
+    const meta = (document.metadata as Record<string, unknown>) || {};
+    const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+    const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
+    const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+
+    if (proposedFromSponsor <= 0 && proposedFromAllocated <= 0) return;
+
+    const club = await tx.club.findUnique({
+      where: { id: document.clubId },
+    });
+
+    if (!club) throw new NotFoundException('Club not found');
+
+    // Validate sufficient budget
+    const availableSponsor =
+      Number(club.sponsorBudget) - Number(club.lockedSponsor);
+    const availableAllocated =
+      Number(club.allocatedBudget) -
+      Number(club.allocatedSpent) -
+      Number(club.lockedAllocated);
+
+    if (proposedFromSponsor > availableSponsor) {
+      throw new BadRequestException(
+        `Insufficient sponsor budget. Available: Rs ${availableSponsor.toLocaleString('en-IN')}, Requested: Rs ${proposedFromSponsor.toLocaleString('en-IN')}`,
+      );
+    }
+
+    if (proposedFromAllocated > availableAllocated) {
+      throw new BadRequestException(
+        `Insufficient allocated budget. Available: Rs ${availableAllocated.toLocaleString('en-IN')}, Requested: Rs ${proposedFromAllocated.toLocaleString('en-IN')}`,
+      );
+    }
+
+    await tx.club.update({
+      where: { id: document.clubId },
+      data: {
+        lockedSponsor: { increment: proposedFromSponsor },
+        lockedAllocated: { increment: proposedFromAllocated },
+      },
+    });
+  }
+
+  /**
+   * Deduct locked budget amounts when DEAN_SW gives final approval
+   */
+  private async deductBudget(
+    tx: Prisma.TransactionClient,
+    document: { clubId: string; metadata: unknown },
+  ): Promise<void> {
+    const meta = (document.metadata as Record<string, unknown>) || {};
+    const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+    const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
+    const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+
+    if (proposedFromSponsor <= 0 && proposedFromAllocated <= 0) return;
+
+    await tx.club.update({
+      where: { id: document.clubId },
+      data: {
+        // Deduct from actual budgets
+        sponsorBudget: { decrement: proposedFromSponsor },
+        allocatedSpent: { increment: proposedFromAllocated },
+        // Release the lock
+        lockedSponsor: { decrement: proposedFromSponsor },
+        lockedAllocated: { decrement: proposedFromAllocated },
+      },
     });
   }
 

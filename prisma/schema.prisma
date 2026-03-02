@@ -72,6 +72,11 @@ enum AuditAction {
   SIGNATURE_UPLOADED
   SIGNATURE_UPDATED
 
+  // Budget lifecycle
+  BUDGET_LOCKED
+  BUDGET_DEDUCTED
+  BUDGET_UNLOCKED
+
   // Auth / security
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
@@ -114,10 +119,12 @@ model Club {
 
   // Sponsor wallet (balance only)
   sponsorBudget        Decimal @default(0.0)
+  lockedSponsor        Decimal @default(0.0)
 
   // Allocated ledger
   allocatedBudget      Decimal @default(0.0)
   allocatedSpent       Decimal @default(0.0)
+  lockedAllocated      Decimal @default(0.0)
 
   loginUser User?    @relation("ClubLogin")
   documents Document[]

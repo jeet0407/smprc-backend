@@ -221,6 +221,8 @@ export class OfficeService {
         sponsorBudget: true,
         allocatedBudget: true,
         allocatedSpent: true,
+        lockedSponsor: true,
+        lockedAllocated: true,
       },
     });
 
@@ -233,6 +235,8 @@ export class OfficeService {
         totalSponsorBudget: Number(budgetStats._sum.sponsorBudget ?? 0),
         totalAllocatedBudget: Number(budgetStats._sum.allocatedBudget ?? 0),
         totalAllocatedSpent: Number(budgetStats._sum.allocatedSpent ?? 0),
+        totalLockedSponsor: Number(budgetStats._sum.lockedSponsor ?? 0),
+        totalLockedAllocated: Number(budgetStats._sum.lockedAllocated ?? 0),
       },
     };
   }
