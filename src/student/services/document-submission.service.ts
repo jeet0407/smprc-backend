@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../s3/s3.service';
 import { AuditService } from '../../audit/audit.service';
+import { EmailService } from '../../email/email.service';
 import { SignatureEmbeddingService } from './signature-embedding.service';
 import { SlotGeneratorService } from './slot-generator.service';
 import { PdfAnchorLocatorService } from './pdf-anchor-locator.service';
@@ -24,6 +25,7 @@ export class DocumentSubmissionService {
     private readonly prisma: PrismaService,
     private readonly s3: S3Service,
     private readonly audit: AuditService,
+    private readonly email: EmailService,
     private readonly signatureEmbedding: SignatureEmbeddingService,
     private readonly slotGenerator: SlotGeneratorService,
     private readonly anchorLocator: PdfAnchorLocatorService,
@@ -202,6 +204,16 @@ export class DocumentSubmissionService {
       },
     });
 
+    // 13. Notify the first faculty via email (non-blocking)
+    this.notifyFirstFaculty(
+      data.documentId,
+      data.selectedFacultyIds[0],
+      updatedDocument.title,
+      userId,
+    ).catch((err) =>
+      console.error('Failed to send faculty notification email:', err),
+    );
+
     return {
       message: 'Document submitted successfully for approval workflow',
       document: {
@@ -210,6 +222,44 @@ export class DocumentSubmissionService {
         currentStep: updatedDocument.currentStep,
       },
     };
+  }
+
+  /**
+   * Notify the first faculty member in the workflow via email
+   */
+  private async notifyFirstFaculty(
+    documentId: string,
+    facultyId: string,
+    documentTitle: string,
+    submitterId: string,
+  ): Promise<void> {
+    const [faculty, submitter, document] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: facultyId },
+        select: { email: true, name: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: submitterId },
+        select: { name: true },
+      }),
+      this.prisma.document.findUnique({
+        where: { id: documentId },
+        select: {
+          club: { select: { name: true } },
+        },
+      }),
+    ]);
+
+    if (!faculty?.email) return;
+
+    await this.email.sendNewDocumentNotification({
+      to: faculty.email,
+      facultyName: faculty.name || 'Faculty',
+      documentTitle,
+      clubName: document?.club?.name || 'Unknown Club',
+      submittedBy: submitter?.name || 'Unknown',
+      documentId,
+    });
   }
 
   /**
@@ -271,7 +321,7 @@ export class DocumentSubmissionService {
       }
     }
 
-    return document;
+    return { ...document, pdfUrl: document.pdfUrl };
   }
 
   /**

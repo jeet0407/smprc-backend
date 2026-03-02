@@ -75,8 +75,11 @@ export const OfficeUseTable: React.FC<OfficeUseTableProps> = ({ data }) => {
         );
       })}
       {/* Signature area */}
-      <View style={{ borderTop: '1 solid #000', padding: 10 }}>
-        <View style={styles.signatureSpace} wrap={false}>
+      <View style={{ borderTop: '1 solid #000', padding: 4 }}>
+        <View
+          style={[styles.signatureSpace, { height: 70, marginBottom: 3 }]}
+          wrap={false}
+        >
           <PdfSignatureAnchor slotKey="office_clerk_signature" />
         </View>
         <Text style={styles.signatureLabel}>Signature (Office Clerk)</Text>

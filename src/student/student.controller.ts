@@ -143,13 +143,16 @@ export class StudentController {
     return new StreamableFile(Readable.from(pdfBuffer));
   }
 
-  // Create new document with PDF generation
+  // Create new document with PDF generation (or preview-only with metadata)
   @Post('documents')
   createDocument(
     @Req() req: Request,
     @Body() dto: CreateDocumentDto,
     @Query('status') status?: DocumentStatus,
   ) {
+    if (status === DocumentStatus.PREVIEW) {
+      return this.studentService.createPreviewDocument(req.user!.id, dto);
+    }
     const initialStatus =
       status === DocumentStatus.IN_PROGRESS
         ? DocumentStatus.IN_PROGRESS
@@ -157,7 +160,7 @@ export class StudentController {
     return this.studentService.createDocument(req.user!.id, dto, initialStatus);
   }
 
-  // Update draft document
+  // Update document (handles PREVIEW and DRAFT)
   @Patch('documents/:id')
   updateDraftDocument(
     @Req() req: Request,
@@ -165,11 +168,14 @@ export class StudentController {
     @Body() dto: CreateDocumentDto,
     @Query('status') status?: DocumentStatus,
   ) {
+    // PREVIEW→DRAFT conversion or updating a PREVIEW/DRAFT
     const newStatus =
       status === DocumentStatus.IN_PROGRESS
         ? DocumentStatus.IN_PROGRESS
-        : DocumentStatus.DRAFT;
-    return this.studentService.updateDraftDocument(
+        : status === DocumentStatus.DRAFT
+          ? DocumentStatus.DRAFT
+          : undefined; // let service decide
+    return this.studentService.updateDocument(
       req.user!.id,
       documentId,
       dto,

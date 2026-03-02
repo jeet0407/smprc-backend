@@ -11,6 +11,7 @@ import {
   ValidationOptions,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { SanitizeHtml } from '../../common/sanitize';
 
 // Custom validator to check if date is at least 15 days in the future
 function IsAtLeast15DaysInFuture(validationOptions?: ValidationOptions) {
@@ -46,16 +47,19 @@ export class FacultySignatureDto {
   @IsNotEmpty()
   facultyId: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   designation: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   mobileNumber: string;
 }
 
 export class FinancialItemDto {
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   description: string;
@@ -66,18 +70,22 @@ export class FinancialItemDto {
 }
 
 export class StudentSignatureDto {
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   name: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   rollNo: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   branch: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   mobileNo: string;
@@ -94,18 +102,22 @@ export class OfficeUseDto {
 }
 
 export class CreateDocumentDto {
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   documentNumber: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   chapterCode: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   subject: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   scheduleDate: string;
@@ -117,25 +129,32 @@ export class CreateDocumentDto {
   })
   scheduleDateRaw: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   eventVenue: string;
+
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   eventTitle: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   eventCategory: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   briefDescription: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   objectives: string;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   targetAudience: string;
@@ -144,6 +163,7 @@ export class CreateDocumentDto {
   @Min(0)
   expectedParticipants: number;
 
+  @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
   judges: string;

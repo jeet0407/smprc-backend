@@ -2,17 +2,21 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
-import { StepStatus, UserRole } from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, StepStatus, UserRole } from '@prisma/client';
 import { Readable } from 'stream';
+import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 
 @Injectable()
 export class FacultyService {
   constructor(
     private prisma: PrismaService,
     private s3: S3Service,
+    private audit: AuditService,
   ) {}
 
   // =========================
@@ -146,15 +150,26 @@ export class FacultyService {
   // Dashboard stats
   // =========================
   async getDashboardStats(facultyId: string) {
-    const [pending, approved, rejected] = await Promise.all([
-      this.prisma.documentFlowStep.count({
-        where: {
-          assignedRole: UserRole.FACULTY,
-          assignedUserId: facultyId,
-          status: StepStatus.PENDING,
-          document: { status: 'IN_PROGRESS' },
-        },
-      }),
+    // For pending, we must only count steps where stepOrder === document.currentStep
+    // (same filter as getPendingDocuments) so each faculty sees their *actual* pending count
+    const pendingSteps = await this.prisma.documentFlowStep.findMany({
+      where: {
+        assignedRole: UserRole.FACULTY,
+        assignedUserId: facultyId,
+        status: StepStatus.PENDING,
+        document: { status: 'IN_PROGRESS' },
+      },
+      select: {
+        stepOrder: true,
+        document: { select: { currentStep: true } },
+      },
+    });
+
+    const pending = pendingSteps.filter(
+      (step) => step.stepOrder === step.document.currentStep,
+    ).length;
+
+    const [approved, rejected] = await Promise.all([
       this.prisma.documentFlowStep.count({
         where: {
           assignedRole: UserRole.FACULTY,
@@ -183,6 +198,18 @@ export class FacultyService {
   // Signature upload
   // =========================
   async uploadSignature(facultyId: string, file: Express.Multer.File) {
+    // Validate file is a real image (magic bytes check)
+    if (!isValidImageBuffer(file.buffer)) {
+      throw new BadRequestException(
+        'Invalid image file. The file content does not match a valid image format.',
+      );
+    }
+
+    // Validate filename is safe
+    if (!isSafeFilename(file.originalname)) {
+      throw new BadRequestException('Filename contains invalid characters.');
+    }
+
     // Upload to S3 and get the key
     const s3Key = await this.s3.uploadSignature(file);
 
@@ -198,14 +225,30 @@ export class FacultyService {
       });
     }
 
+    const hadSignature = !!oldUser?.signatureUrl;
+
     const updated = await this.prisma.user.update({
       where: { id: facultyId },
       data: { signatureUrl: s3Key },
       select: {
         id: true,
+        name: true,
         signatureUrl: true,
       },
     });
+
+    // Audit log (fire and forget)
+    this.audit
+      .log({
+        userId: facultyId,
+        action: hadSignature
+          ? AuditAction.SIGNATURE_UPDATED
+          : AuditAction.SIGNATURE_UPLOADED,
+        meta: {
+          facultyName: updated.name,
+        },
+      })
+      .catch((err) => console.error('Audit log failed:', err));
 
     return {
       message: 'Signature uploaded successfully',

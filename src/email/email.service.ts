@@ -8,6 +8,15 @@ export type PasswordResetEmailData = {
   isNewUser: boolean;
 };
 
+export type NewDocumentEmailData = {
+  to: string;
+  facultyName: string;
+  documentTitle: string;
+  clubName: string;
+  submittedBy: string;
+  documentId: string;
+};
+
 @Injectable()
 export class EmailService {
   private readonly resend: Resend;
@@ -18,6 +27,45 @@ export class EmailService {
     this.resend = new Resend(process.env.RESEND_API_KEY);
     this.from = process.env.EMAIL_FROM || 'onboarding@resend.dev';
     this.frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+  }
+
+  async sendNewDocumentNotification(
+    data: NewDocumentEmailData,
+  ): Promise<boolean> {
+    const {
+      to,
+      facultyName,
+      documentTitle,
+      clubName,
+      submittedBy,
+      documentId,
+    } = data;
+    const reviewLink = `${this.frontendUrl}/dashboard/faculty/documents/${documentId}`;
+
+    try {
+      const { error } = await this.resend.emails.send({
+        from: `SAMPARK <${this.from}>`,
+        to,
+        subject: `New Document Pending Review - ${documentTitle}`,
+        html: this.getNewDocumentEmailTemplate(
+          facultyName,
+          documentTitle,
+          clubName,
+          submittedBy,
+          reviewLink,
+        ),
+      });
+
+      if (error) {
+        console.error('New document notification email error:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Email service error:', error);
+      return false;
+    }
   }
 
   async sendPasswordResetEmail(data: PasswordResetEmailData): Promise<boolean> {
@@ -105,6 +153,86 @@ export class EmailService {
         </p>
         <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
           © ${new Date().getFullYear()} SAMPARK. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+
+  private getNewDocumentEmailTemplate(
+    facultyName: string,
+    documentTitle: string,
+    clubName: string,
+    submittedBy: string,
+    reviewLink: string,
+  ): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>New Document for Review</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <!-- Header -->
+      <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">New Document for Review</h1>
+        <p style="color: #d1fae5; margin: 10px 0 0 0; font-size: 16px;">Action Required</p>
+      </div>
+      
+      <!-- Content -->
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${facultyName}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          A new document has been assigned to you for review and approval.
+        </p>
+        
+        <div style="background-color: #f3f4f6; border-radius: 8px; padding: 20px; margin: 25px 0;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top; width: 120px;">Document:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0; font-weight: 600;">${documentTitle}</td>
+            </tr>
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top;">Club:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0;">${clubName}</td>
+            </tr>
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top;">Submitted by:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0;">${submittedBy}</td>
+            </tr>
+          </table>
+        </div>
+        
+        <div style="text-align: center; margin: 35px 0;">
+          <a href="${reviewLink}" style="display: inline-block; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);">
+            Review Document
+          </a>
+        </div>
+        
+        <p style="color: #6b7280; font-size: 14px; line-height: 1.6; margin: 0 0 15px 0;">
+          Or copy and paste this link in your browser:
+        </p>
+        <p style="color: #3b82f6; font-size: 14px; word-break: break-all; background-color: #f3f4f6; padding: 12px; border-radius: 6px; margin: 0 0 25px 0;">
+          ${reviewLink}
+        </p>
+      </div>
+      
+      <!-- Footer -->
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          This is an automated notification from SAMPARK.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          &copy; ${new Date().getFullYear()} SAMPARK. All rights reserved.
         </p>
       </div>
     </div>

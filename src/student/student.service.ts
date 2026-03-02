@@ -9,6 +9,7 @@ import { S3Service } from '../s3/s3.service';
 import { AuditService } from '../audit/audit.service';
 import { DocumentStatus, UserRole, AuditAction, Prisma } from '@prisma/client';
 import { CreateDocumentDto } from './dto/create-document.dto';
+import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 import {
   generateEventPDF,
   type EventDocumentData,
@@ -124,7 +125,10 @@ export class StudentService {
     const [documents, club] = await Promise.all([
       this.prisma.document.groupBy({
         by: ['status'],
-        where: { createdById: userId },
+        where: {
+          createdById: userId,
+          status: { not: 'PREVIEW' as DocumentStatus },
+        },
         _count: { status: true },
       }),
       user.clubId
@@ -189,15 +193,15 @@ export class StudentService {
   // Documents list
   // =========================
   async getDocuments(userId: string, status?: DocumentStatus) {
-    const where: {
-      createdById: string;
-      status?: DocumentStatus;
-    } = {
+    const where: Prisma.DocumentWhereInput = {
       createdById: userId,
     };
 
     if (status && Object.values(DocumentStatus).includes(status)) {
       where.status = status;
+    } else {
+      // Exclude PREVIEW documents from default listing
+      where.status = { not: 'PREVIEW' as DocumentStatus };
     }
 
     return this.prisma.document.findMany({
@@ -318,7 +322,9 @@ export class StudentService {
     }
 
     if (!document.pdfUrl) {
-      throw new NotFoundException('PDF not available for this document');
+      throw new NotFoundException(
+        'PDF not available for this document. Save to draft first.',
+      );
     }
 
     // Stream the PDF from S3
@@ -330,6 +336,18 @@ export class StudentService {
   // Signature upload
   // =========================
   async uploadSignature(userId: string, file: Express.Multer.File) {
+    // Validate file is a real image (magic bytes check)
+    if (!isValidImageBuffer(file.buffer)) {
+      throw new BadRequestException(
+        'Invalid image file. The file content does not match a valid image format.',
+      );
+    }
+
+    // Validate filename is safe
+    if (!isSafeFilename(file.originalname)) {
+      throw new BadRequestException('Filename contains invalid characters.');
+    }
+
     // Upload to S3 and get the key
     const s3Key = await this.s3.uploadSignature(file);
 
@@ -563,6 +581,51 @@ export class StudentService {
   }
 
   // =========================
+  // Create PREVIEW Document (metadata only, no PDF/S3)
+  // =========================
+  async createPreviewDocument(userId: string, dto: CreateDocumentDto) {
+    // Validate budget + get user data (reuses existing logic)
+    const { user } = await this.preparePdfData(userId, dto);
+
+    // Create document with PREVIEW status — no PDF, no S3
+    const document = await this.prisma.document.create({
+      data: {
+        title: dto.eventTitle,
+        clubId: user.clubId,
+        createdById: userId,
+        status: 'PREVIEW' as DocumentStatus,
+        currentStep: 0,
+        pdfUrl: null,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        metadata: JSON.parse(JSON.stringify(dto)),
+        // Create workflow steps (they'll be used when converting to DRAFT/IN_PROGRESS)
+        steps: {
+          create: [
+            { stepOrder: 1, assignedRole: UserRole.OFFICE_CLERK },
+            { stepOrder: 2, assignedRole: UserRole.CHAIRMAN_F_SW },
+            { stepOrder: 3, assignedRole: UserRole.ASSOCIATE_DEAN_SW },
+            { stepOrder: 4, assignedRole: UserRole.DEAN_SW },
+          ],
+        },
+      },
+      include: {
+        steps: true,
+      },
+    });
+
+    // No audit log for PREVIEW
+
+    return {
+      message: 'Preview document saved',
+      document: {
+        id: document.id,
+        title: document.title,
+        status: document.status,
+      },
+    };
+  }
+
+  // =========================
   // Create Document with PDF
   // =========================
   async createDocument(
@@ -647,13 +710,13 @@ export class StudentService {
   }
 
   // =========================
-  // Update draft document
+  // Update document (PREVIEW or DRAFT)
   // =========================
-  async updateDraftDocument(
+  async updateDocument(
     userId: string,
     documentId: string,
     dto: CreateDocumentDto,
-    newStatus: DocumentStatus = DocumentStatus.DRAFT,
+    newStatus?: DocumentStatus,
   ) {
     // Get existing document
     const document = await this.prisma.document.findUnique({
@@ -676,15 +739,49 @@ export class StudentService {
       );
     }
 
-    if (document.status !== DocumentStatus.DRAFT) {
-      throw new BadRequestException('Only draft documents can be updated');
+    if (
+      document.status !== DocumentStatus.DRAFT &&
+      document.status !== DocumentStatus.PREVIEW
+    ) {
+      throw new BadRequestException(
+        'Only draft or preview documents can be updated',
+      );
     }
 
-    // Prepare and generate new PDF
+    // Determine target status
+    const targetStatus = newStatus || document.status;
+
+    // If staying in PREVIEW, just update metadata (no PDF/S3)
+    if (targetStatus === DocumentStatus.PREVIEW) {
+      // Just validate budget + data
+      await this.preparePdfData(userId, dto);
+
+      const updatedDocument = await this.prisma.document.update({
+        where: { id: documentId },
+        data: {
+          title: dto.eventTitle,
+          status: 'PREVIEW' as DocumentStatus,
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          metadata: JSON.parse(JSON.stringify(dto)),
+          updatedAt: new Date(),
+        },
+      });
+
+      return {
+        message: 'Preview document updated',
+        document: {
+          id: updatedDocument.id,
+          title: updatedDocument.title,
+          status: updatedDocument.status,
+        },
+      };
+    }
+
+    // Target is DRAFT or IN_PROGRESS — generate PDF + S3
     const { pdfData } = await this.preparePdfData(userId, dto);
     const rawPdfBuffer: Buffer = await generateEventPDF(pdfData);
 
-    // Re-embed student signature into the regenerated PDF
+    // Embed student signature into the PDF
     const pdfBuffer = await this.embedStudentSignatureIntoPdf(
       rawPdfBuffer,
       userId,
@@ -707,7 +804,7 @@ export class StudentService {
 
     const newPdfKey = await this.s3.uploadDocument(pdfFile);
 
-    // Delete old PDF from S3
+    // Delete old PDF from S3 if it exists
     if (document.pdfUrl) {
       await this.s3.deleteFile(document.pdfUrl);
     }
@@ -718,8 +815,8 @@ export class StudentService {
       data: {
         title: dto.eventTitle,
         pdfUrl: newPdfKey,
-        status: newStatus,
-        currentStep: newStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
+        status: targetStatus,
+        currentStep: targetStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         metadata: JSON.parse(JSON.stringify(dto)),
         updatedAt: new Date(),
@@ -727,7 +824,7 @@ export class StudentService {
     });
 
     // Log audit only when submitting (not for draft updates)
-    if (newStatus === DocumentStatus.IN_PROGRESS) {
+    if (targetStatus === DocumentStatus.IN_PROGRESS) {
       await this.audit.log({
         userId,
         action: AuditAction.SUBMITTED,
@@ -748,7 +845,7 @@ export class StudentService {
   }
 
   // =========================
-  // Delete draft document
+  // Delete draft/preview document
   // =========================
   async deleteDraftDocument(userId: string, documentId: string) {
     const document = await this.prisma.document.findUnique({
@@ -772,8 +869,13 @@ export class StudentService {
       );
     }
 
-    if (document.status !== DocumentStatus.DRAFT) {
-      throw new BadRequestException('Only draft documents can be deleted');
+    if (
+      document.status !== DocumentStatus.DRAFT &&
+      document.status !== DocumentStatus.PREVIEW
+    ) {
+      throw new BadRequestException(
+        'Only draft or preview documents can be deleted',
+      );
     }
 
     // Delete PDF from S3 (ignore errors if file doesn't exist)

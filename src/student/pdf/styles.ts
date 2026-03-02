@@ -36,7 +36,7 @@ export const styles = StyleSheet.create({
 
   // Table styles
   tableContainer: {
-    marginBottom: 15,
+    marginBottom: 8,
     border: '1 solid #000',
   },
 
@@ -158,19 +158,19 @@ export const styles = StyleSheet.create({
   approvalRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 15,
+    marginBottom: 8,
   },
 
   approvalBlock: {
     width: '32%',
     border: '1 solid #000',
-    padding: 8,
+    padding: 6,
     textAlign: 'center',
   },
 
   approvalText: {
     fontSize: 9,
-    marginBottom: 30,
+    marginBottom: 8,
   },
 
   approvalName: {

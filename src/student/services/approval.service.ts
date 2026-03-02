@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../s3/s3.service';
 import { AuditService } from '../../audit/audit.service';
+import { EmailService } from '../../email/email.service';
 import {
   SignatureEmbeddingService,
   SignatureCoordinates,
@@ -25,6 +26,7 @@ export class ApprovalService {
     private readonly prisma: PrismaService,
     private readonly s3: S3Service,
     private readonly audit: AuditService,
+    private readonly email: EmailService,
     private readonly signatureEmbedding: SignatureEmbeddingService,
     private readonly slotGenerator: SlotGeneratorService,
   ) {}
@@ -153,6 +155,9 @@ export class ApprovalService {
     }
 
     // 7. Download current PDF
+    if (!document.pdfUrl) {
+      throw new BadRequestException('Document PDF is missing');
+    }
     const pdfBuffer = await this.downloadPdfFromS3(document.pdfUrl);
 
     // 8. Download signature
@@ -221,7 +226,7 @@ export class ApprovalService {
     });
 
     // 12. Delete old PDF from S3 (after successful transaction)
-    if (document.pdfUrl !== newPdfKey) {
+    if (document.pdfUrl && document.pdfUrl !== newPdfKey) {
       try {
         await this.s3.deleteFile(document.pdfUrl);
       } catch (error) {
@@ -247,6 +252,24 @@ export class ApprovalService {
       },
     });
 
+    // 14. Notify next faculty via email if the next step is assigned to a faculty (non-blocking)
+    if (!isLastStep) {
+      const nextStepData = document.steps.find((s) => s.stepOrder === nextStep);
+      if (
+        nextStepData &&
+        nextStepData.assignedRole === UserRole.FACULTY &&
+        nextStepData.assignedUserId
+      ) {
+        this.notifyNextFaculty(
+          documentId,
+          nextStepData.assignedUserId,
+          updatedDocument.title,
+        ).catch((err) =>
+          console.error('Failed to send faculty notification email:', err),
+        );
+      }
+    }
+
     return {
       message: isLastStep
         ? 'Document approved successfully. Workflow complete!'
@@ -258,6 +281,40 @@ export class ApprovalService {
         isComplete: isLastStep,
       },
     };
+  }
+
+  /**
+   * Notify the next faculty member in the workflow via email
+   */
+  private async notifyNextFaculty(
+    documentId: string,
+    facultyId: string,
+    documentTitle: string,
+  ): Promise<void> {
+    const [faculty, document] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: facultyId },
+        select: { email: true, name: true },
+      }),
+      this.prisma.document.findUnique({
+        where: { id: documentId },
+        select: {
+          club: { select: { name: true } },
+          createdBy: { select: { name: true } },
+        },
+      }),
+    ]);
+
+    if (!faculty?.email) return;
+
+    await this.email.sendNewDocumentNotification({
+      to: faculty.email,
+      facultyName: faculty.name || 'Faculty',
+      documentTitle,
+      clubName: document?.club?.name || 'Unknown Club',
+      submittedBy: document?.createdBy?.name || 'Unknown',
+      documentId,
+    });
   }
 
   /**

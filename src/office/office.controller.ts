@@ -110,6 +110,18 @@ export class OfficeController {
     return this.office.getAudits(Math.min(Number(limit), 100), Number(offset));
   }
 
+  // Get document history (approved/rejected by this user)
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('documents/history')
+  getDocumentHistory(@Req() req: Express.Request) {
+    return this.office.getDocumentHistory(req.user!.id, req.user!.role);
+  }
+
   // Get documents pending for office review
   @Roles(
     UserRole.OFFICE_CLERK,
@@ -131,7 +143,11 @@ export class OfficeController {
   )
   @Get('documents/:id')
   getDocumentDetails(@Req() req: Request, @Param('id') documentId: string) {
-    return this.office.getDocumentDetails(req.user!.id, req.user!.role, documentId);
+    return this.office.getDocumentDetails(
+      req.user!.id,
+      req.user!.role,
+      documentId,
+    );
   }
 
   // Stream document PDF (for review)

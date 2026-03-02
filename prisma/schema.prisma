@@ -27,6 +27,7 @@ enum UserRole {
 }
 
 enum DocumentStatus {
+  PREVIEW
   DRAFT
   IN_PROGRESS
   APPROVED
@@ -66,6 +67,10 @@ enum AuditAction {
   FACULTY_ACTIVATED
   FACULTY_DEACTIVATED
   FACULTY_UPDATED
+
+  // Signature lifecycle
+  SIGNATURE_UPLOADED
+  SIGNATURE_UPDATED
 
   // Auth / security
   PASSWORD_RESET_REQUESTED
@@ -128,7 +133,7 @@ model Document {
   status      DocumentStatus @default(DRAFT)
   currentStep Int            @default(1)
 
-  pdfUrl String
+  pdfUrl String?
   
   // Store original form data for editing drafts
   metadata Json?

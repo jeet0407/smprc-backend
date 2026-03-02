@@ -9,6 +9,7 @@ import { AuditService } from '../audit/audit.service';
 import { S3Service } from '../s3/s3.service';
 import { AuditAction, UserRole, StepStatus } from '@prisma/client';
 import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 import { Readable } from 'stream';
 
 type AuditChange = {
@@ -288,6 +289,65 @@ export class OfficeService {
   }
 
   // =========================
+  // Document history (approved/rejected)
+  // =========================
+  async getDocumentHistory(userId: string, role: UserRole) {
+    const officeRoles: UserRole[] = [
+      UserRole.OFFICE_CLERK,
+      UserRole.CHAIRMAN_F_SW,
+      UserRole.ASSOCIATE_DEAN_SW,
+      UserRole.DEAN_SW,
+    ];
+
+    if (!officeRoles.includes(role)) {
+      throw new ForbiddenException('Not an office role');
+    }
+
+    const history = await this.prisma.documentFlowStep.findMany({
+      where: {
+        assignedRole: role,
+        assignedUserId: userId,
+        status: {
+          in: [
+            StepStatus.APPROVED,
+            StepStatus.REJECTED,
+            StepStatus.SKIPPED_ON_LEAVE,
+          ],
+        },
+      },
+      include: {
+        document: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            pdfUrl: true,
+            createdAt: true,
+            club: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        actedAt: 'desc',
+      },
+    });
+
+    return history.map((step) => ({
+      stepId: step.id,
+      stepOrder: step.stepOrder,
+      status: step.status,
+      feedback: step.feedback,
+      actedAt: step.actedAt,
+      document: step.document,
+    }));
+  }
+
+  // =========================
   // Document details (for review)
   // =========================
   async getDocumentDetails(
@@ -435,6 +495,18 @@ export class OfficeService {
   // Signature upload
   // =========================
   async uploadSignature(userId: string, file: Express.Multer.File) {
+    // Validate file is a real image (magic bytes check)
+    if (!isValidImageBuffer(file.buffer)) {
+      throw new BadRequestException(
+        'Invalid image file. The file content does not match a valid image format.',
+      );
+    }
+
+    // Validate filename is safe
+    if (!isSafeFilename(file.originalname)) {
+      throw new BadRequestException('Filename contains invalid characters.');
+    }
+
     // Upload to S3 and get the key
     const s3Key = await this.s3.uploadSignature(file);
 
