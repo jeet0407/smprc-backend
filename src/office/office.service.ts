@@ -500,7 +500,7 @@ export class OfficeService {
   // =========================
   async uploadSignature(userId: string, file: Express.Multer.File) {
     // Validate file is a real image (magic bytes check)
-    if (!isValidImageBuffer(file.buffer)) {
+    if (!isValidImageBuffer(file.buffer, file.mimetype)) {
       throw new BadRequestException(
         'Invalid image file. The file content does not match a valid image format.',
       );

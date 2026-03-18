@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
+import { EmailService } from '../../email/email.service';
 import { SlotGeneratorService } from './slot-generator.service';
 import {
   DocumentStatus,
@@ -19,6 +20,7 @@ export class RejectionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly emailService: EmailService,
     private readonly slotGenerator: SlotGeneratorService,
   ) {}
 
@@ -152,7 +154,9 @@ export class RejectionService {
         const meta = (document.metadata as Record<string, unknown>) || {};
         const officeUse = (meta.officeUse as Record<string, unknown>) || {};
         const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
-        const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+        const proposedFromAllocated = Number(
+          officeUse.proposedFromAllocated ?? 0,
+        );
 
         if (proposedFromSponsor > 0 || proposedFromAllocated > 0) {
           await tx.club.update({
@@ -196,12 +200,23 @@ export class RejectionService {
       },
     });
 
+    // 9. Send rejection email to club (fire and forget)
+    this.sendRejectionEmailToClub(
+      document.clubId,
+      updatedDocument.title,
+      user.name,
+      feedback.trim(),
+      documentId,
+    ).catch((err) => console.error('Rejection email failed:', err));
+
     // Budget unlock audit
     if (budgetWasLocked) {
       const meta = (document.metadata as Record<string, unknown>) || {};
       const officeUse = (meta.officeUse as Record<string, unknown>) || {};
       const proposedFromSponsor = Number(officeUse.proposedFromSponsor ?? 0);
-      const proposedFromAllocated = Number(officeUse.proposedFromAllocated ?? 0);
+      const proposedFromAllocated = Number(
+        officeUse.proposedFromAllocated ?? 0,
+      );
 
       if (proposedFromSponsor > 0 || proposedFromAllocated > 0) {
         await this.audit.log({
@@ -228,6 +243,39 @@ export class RejectionService {
         rejectedBy: stepName,
       },
     };
+  }
+
+  /**
+   * Send rejection notification email to the club that created the document
+   */
+  private async sendRejectionEmailToClub(
+    clubId: string,
+    documentTitle: string,
+    rejectedByFacultyName: string,
+    feedback: string,
+    documentId: string,
+  ): Promise<void> {
+    const club = await this.prisma.club.findUnique({
+      where: { id: clubId },
+      select: { name: true, email: true },
+    });
+
+    if (!club || !club.email) {
+      console.error(
+        'Club email not found for rejection notification, clubId:',
+        clubId,
+      );
+      return;
+    }
+
+    await this.emailService.sendDocumentRejectionEmail({
+      to: club.email,
+      clubName: club.name,
+      documentTitle,
+      rejectedByFacultyName,
+      feedback,
+      documentId,
+    });
   }
 
   /**

@@ -8,7 +8,6 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import sharp from 'sharp';
-import { removeBackground } from '@imgly/background-removal-node';
 import { Readable } from 'stream';
 
 import {
@@ -40,35 +39,14 @@ export class S3Service {
   async uploadSignature(file: Express.Multer.File): Promise<string> {
     if (!file) throw new BadRequestException('File required');
 
-    // ------------------------------
-    // Validate type + size
-    // ------------------------------
     validateFileType(file.mimetype, SIGNATURE_ALLOWED_TYPES);
     validateFileSize(file.size, SIGNATURE_MAX_SIZE);
 
-    // ------------------------------
-    // STEP 1 — Remove background (AI)
-    // ------------------------------
-    let processedBuffer: Buffer;
-    try {
-      const blob = await removeBackground(file.buffer);
-      // Convert Blob to Buffer for Sharp processing
-      const arrayBuffer = await blob.arrayBuffer();
-      processedBuffer = Buffer.from(arrayBuffer);
-    } catch {
-      // If background removal fails, continue with original image
-      processedBuffer = file.buffer;
-    }
-
-    // ------------------------------
-    // STEP 2 — Load image metadata
-    // ------------------------------
-    const image = sharp(processedBuffer);
+    const image = sharp(file.buffer, {
+      density: file.mimetype === 'image/svg+xml' ? 300 : undefined,
+    });
     const metadata = await image.metadata();
 
-    // ------------------------------
-    // STEP — Validate extreme sizes only
-    // ------------------------------
     const MAX_RAW_DIMENSION = 5000;
 
     if (
@@ -82,27 +60,30 @@ export class S3Service {
       );
     }
 
-    // ------------------------------
-    // STEP — Resize properly
-    // ------------------------------
     const resized = await image
+      .ensureAlpha()
       .trim()
       .resize({
         width: SIGNATURE_MAX_WIDTH,
         height: SIGNATURE_MAX_HEIGHT,
-        fit: 'inside', // maintain ratio
+        fit: 'inside',
         withoutEnlargement: true,
+      })
+      .extend({
+        top: 8,
+        bottom: 8,
+        left: 12,
+        right: 12,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
       })
       .png({
         compressionLevel: 9,
-        quality: 90,
         palette: true,
+        quality: 85,
+        effort: 10,
       })
       .toBuffer();
 
-    // ------------------------------
-    // STEP 6 — Upload to S3
-    // ------------------------------
     const key = `signatures/${randomUUID()}.png`;
 
     await this.s3.send(

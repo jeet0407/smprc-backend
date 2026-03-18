@@ -10,6 +10,7 @@ export const SIGNATURE_ALLOWED_TYPES = [
   'image/jpeg',
   'image/jpg',
   'image/webp',
+  'image/svg+xml',
 ];
 
 export const PDF_ALLOWED_TYPES = ['application/pdf'];

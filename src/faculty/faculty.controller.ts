@@ -65,10 +65,10 @@ export class FacultyController {
     FileInterceptor('signature', {
       limits: { fileSize: 1 * 1024 * 1024 }, // 1MB limit to match S3 constants
       fileFilter: (req, file, cb) => {
-        if (!file.mimetype.match(/^image\/(png|jpeg|jpg|webp)$/)) {
+        if (!file.mimetype.match(/^image\/(png|jpeg|jpg|webp|svg\+xml)$/)) {
           cb(
             new BadRequestException(
-              'Only PNG, JPG, JPEG, and WEBP images are allowed',
+              'Only PNG, JPG, JPEG, WEBP, and SVG images are allowed',
             ),
             false,
           );

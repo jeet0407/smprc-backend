@@ -44,11 +44,38 @@ export function SanitizeHtml(): PropertyDecorator {
 }
 
 /**
- * Validate image file magic bytes on the server side.
- * Returns true if the buffer starts with a valid PNG, JPEG, or WebP signature.
+ * Validate image uploads on the server side.
+ * Supports PNG, JPEG, WebP, and a restricted SVG subset.
  */
-export function isValidImageBuffer(buffer: Buffer): boolean {
-  if (!buffer || buffer.length < 12) return false;
+export function isValidImageBuffer(buffer: Buffer, mimetype?: string): boolean {
+  if (!buffer) return false;
+
+  if (mimetype === 'image/svg+xml') {
+    const content = buffer.toString('utf8', 0, Math.min(buffer.length, 8192));
+    const normalized = content.replace(/^\uFEFF/, '').trimStart();
+
+    const hasSvgTag =
+      normalized.startsWith('<svg') ||
+      /<svg[\s>]/i.test(normalized) ||
+      /^<\?xml[\s\S]*?<svg[\s>]/i.test(normalized);
+
+    if (!hasSvgTag) {
+      return false;
+    }
+
+    const blockedPatterns = [
+      /<script[\s>]/i,
+      /<foreignObject[\s>]/i,
+      /<!DOCTYPE/i,
+      /<!ENTITY/i,
+      /\son\w+\s*=/i,
+      /(?:javascript|data)\s*:/i,
+    ];
+
+    return !blockedPatterns.some((pattern) => pattern.test(normalized));
+  }
+
+  if (buffer.length < 12) return false;
 
   // PNG: 89 50 4E 47
   const isPng =
