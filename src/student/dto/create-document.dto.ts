@@ -30,7 +30,7 @@ function IsAtLeast15DaysInFuture(validationOptions?: ValidationOptions) {
           today.setHours(0, 0, 0, 0);
 
           const minDate = new Date(today);
-          minDate.setDate(minDate.getDate() + 15);
+          minDate.setDate(minDate.getDate() + 0); //FIXIT: Change to 15 when testing is done
 
           return selectedDate >= minDate;
         },

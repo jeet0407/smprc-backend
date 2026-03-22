@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { DocumentType, UserRole } from '@prisma/client';
 
 export interface SlotDefinition {
   slotKey: string;
@@ -26,6 +26,7 @@ export class SlotGeneratorService {
   generateSlots(
     facultyCount: number,
     needsDirector: boolean,
+    documentType: DocumentType = DocumentType.PROPOSAL,
   ): SlotDefinition[] {
     const slots: SlotDefinition[] = [];
 
@@ -50,28 +51,43 @@ export class SlotGeneratorService {
     // These start after all faculty approvals
     const officeStartStep = facultyCount + 1;
 
-    slots.push(
-      {
-        slotKey: 'office_clerk_signature',
-        assignedStep: officeStartStep,
-        assignedRole: UserRole.OFFICE_CLERK,
-      },
-      {
-        slotKey: 'chairman_signature',
-        assignedStep: officeStartStep + 1,
-        assignedRole: UserRole.CHAIRMAN_F_SW,
-      },
-      {
-        slotKey: 'associate_dean_signature',
-        assignedStep: officeStartStep + 2,
-        assignedRole: UserRole.ASSOCIATE_DEAN_SW,
-      },
-      {
-        slotKey: 'dean_signature',
-        assignedStep: officeStartStep + 3,
-        assignedRole: UserRole.DEAN_SW,
-      },
-    );
+    if (documentType === DocumentType.FINANCIAL) {
+      slots.push(
+        {
+          slotKey: 'chairman_signature',
+          assignedStep: officeStartStep,
+          assignedRole: UserRole.CHAIRMAN_F_SW,
+        },
+        {
+          slotKey: 'dean_signature',
+          assignedStep: officeStartStep + 1,
+          assignedRole: UserRole.DEAN_SW,
+        },
+      );
+    } else {
+      slots.push(
+        {
+          slotKey: 'office_clerk_signature',
+          assignedStep: officeStartStep,
+          assignedRole: UserRole.OFFICE_CLERK,
+        },
+        {
+          slotKey: 'chairman_signature',
+          assignedStep: officeStartStep + 1,
+          assignedRole: UserRole.CHAIRMAN_F_SW,
+        },
+        {
+          slotKey: 'associate_dean_signature',
+          assignedStep: officeStartStep + 2,
+          assignedRole: UserRole.ASSOCIATE_DEAN_SW,
+        },
+        {
+          slotKey: 'dean_signature',
+          assignedStep: officeStartStep + 3,
+          assignedRole: UserRole.DEAN_SW,
+        },
+      );
+    }
 
     // Director signature (physical only - no digital signature slot)
     // This is just for documentation/template purposes
@@ -91,6 +107,7 @@ export class SlotGeneratorService {
    */
   generateWorkflowSteps(
     selectedFacultyIds: string[],
+    documentType: DocumentType = DocumentType.PROPOSAL,
   ): WorkflowStepDefinition[] {
     const steps: WorkflowStepDefinition[] = [];
 
@@ -105,24 +122,37 @@ export class SlotGeneratorService {
     // Office workflow steps (fixed)
     const officeStartStep = selectedFacultyIds.length + 1;
 
-    steps.push(
-      {
-        stepOrder: officeStartStep,
-        assignedRole: UserRole.OFFICE_CLERK,
-      },
-      {
-        stepOrder: officeStartStep + 1,
-        assignedRole: UserRole.CHAIRMAN_F_SW,
-      },
-      {
-        stepOrder: officeStartStep + 2,
-        assignedRole: UserRole.ASSOCIATE_DEAN_SW,
-      },
-      {
-        stepOrder: officeStartStep + 3,
-        assignedRole: UserRole.DEAN_SW,
-      },
-    );
+    if (documentType === DocumentType.FINANCIAL) {
+      steps.push(
+        {
+          stepOrder: officeStartStep,
+          assignedRole: UserRole.CHAIRMAN_F_SW,
+        },
+        {
+          stepOrder: officeStartStep + 1,
+          assignedRole: UserRole.DEAN_SW,
+        },
+      );
+    } else {
+      steps.push(
+        {
+          stepOrder: officeStartStep,
+          assignedRole: UserRole.OFFICE_CLERK,
+        },
+        {
+          stepOrder: officeStartStep + 1,
+          assignedRole: UserRole.CHAIRMAN_F_SW,
+        },
+        {
+          stepOrder: officeStartStep + 2,
+          assignedRole: UserRole.ASSOCIATE_DEAN_SW,
+        },
+        {
+          stepOrder: officeStartStep + 3,
+          assignedRole: UserRole.DEAN_SW,
+        },
+      );
+    }
 
     return steps;
   }
@@ -139,6 +169,7 @@ export class SlotGeneratorService {
     stepOrder: number,
     role: UserRole,
     facultyCount: number,
+    documentType: DocumentType = DocumentType.PROPOSAL,
   ): string {
     if (role === UserRole.STUDENT_HEAD) {
       return 'student_signature';
@@ -152,6 +183,17 @@ export class SlotGeneratorService {
     // Office roles
     const officeStartStep = facultyCount + 1;
     const officeStepOffset = stepOrder - officeStartStep;
+
+    if (documentType === DocumentType.FINANCIAL) {
+      switch (officeStepOffset) {
+        case 0:
+          return 'chairman_signature';
+        case 1:
+          return 'dean_signature';
+        default:
+          throw new Error(`Invalid step order ${stepOrder} for role ${role}`);
+      }
+    }
 
     switch (officeStepOffset) {
       case 0:
@@ -183,9 +225,13 @@ export class SlotGeneratorService {
   /**
    * Get total workflow steps count (excluding student step 0)
    */
-  getTotalSteps(facultyCount: number): number {
-    // Faculty + 4 office roles (clerk, chairman, associate dean, dean)
-    return facultyCount + 4;
+  getTotalSteps(
+    facultyCount: number,
+    documentType: DocumentType = DocumentType.PROPOSAL,
+  ): number {
+    return documentType === DocumentType.FINANCIAL
+      ? facultyCount + 2
+      : facultyCount + 4;
   }
 
   /**
@@ -198,16 +244,24 @@ export class SlotGeneratorService {
   /**
    * Check if a step is an office step
    */
-  isOfficeStep(stepOrder: number, facultyCount: number): boolean {
+  isOfficeStep(
+    stepOrder: number,
+    facultyCount: number,
+    documentType: DocumentType = DocumentType.PROPOSAL,
+  ): boolean {
     const officeStartStep = facultyCount + 1;
-    const totalSteps = this.getTotalSteps(facultyCount);
+    const totalSteps = this.getTotalSteps(facultyCount, documentType);
     return stepOrder >= officeStartStep && stepOrder <= totalSteps;
   }
 
   /**
    * Get human-readable step name
    */
-  getStepName(stepOrder: number, facultyCount: number): string {
+  getStepName(
+    stepOrder: number,
+    facultyCount: number,
+    documentType: DocumentType = DocumentType.PROPOSAL,
+  ): string {
     if (stepOrder === 0) {
       return 'Student Head';
     }
@@ -218,6 +272,17 @@ export class SlotGeneratorService {
 
     const officeStartStep = facultyCount + 1;
     const officeStepOffset = stepOrder - officeStartStep;
+
+    if (documentType === DocumentType.FINANCIAL) {
+      switch (officeStepOffset) {
+        case 0:
+          return 'Chairman F&SW';
+        case 1:
+          return 'Dean SW';
+        default:
+          return 'Unknown';
+      }
+    }
 
     switch (officeStepOffset) {
       case 0:

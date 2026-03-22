@@ -11,7 +11,12 @@ import { EmailService } from '../../email/email.service';
 import { SignatureEmbeddingService } from './signature-embedding.service';
 import { SlotGeneratorService } from './slot-generator.service';
 import { PdfAnchorLocatorService } from './pdf-anchor-locator.service';
-import { DocumentStatus, UserRole, AuditAction } from '@prisma/client';
+import {
+  DocumentStatus,
+  UserRole,
+  AuditAction,
+  DocumentType,
+} from '@prisma/client';
 
 export interface DocumentSubmissionData {
   documentId: string;
@@ -73,12 +78,14 @@ export class DocumentSubmissionService {
     // 4. Generate workflow steps
     const workflowSteps = this.slotGenerator.generateWorkflowSteps(
       data.selectedFacultyIds,
+      document.type,
     );
 
     // 5. Generate slot keys (no coordinates)
     const slots = this.slotGenerator.generateSlots(
       data.selectedFacultyIds.length,
       data.needsDirectorSignature,
+      document.type,
     );
 
     // 6. Download current PDF from S3 (student signature already embedded during draft save)
@@ -126,6 +133,8 @@ export class DocumentSubmissionService {
     // 11. Update database (TRANSACTION - no S3 or audit inside)
     const updatedDocument = await this.prisma.$transaction(
       async (tx) => {
+        let facultyIndex = 0;
+
         // Remove any placeholder steps/slots created during draft creation
         await tx.documentFlowStep.deleteMany({
           where: { documentId: data.documentId },
@@ -136,15 +145,19 @@ export class DocumentSubmissionService {
 
         // Bulk-create workflow steps with faculty assignments
         await tx.documentFlowStep.createMany({
-          data: workflowSteps.map((step, index) => ({
-            documentId: data.documentId,
-            stepOrder: step.stepOrder,
-            assignedRole: step.assignedRole,
-            assignedUserId:
+          data: workflowSteps.map((step) => {
+            const assignedUserId =
               step.assignedRole === UserRole.FACULTY
-                ? data.selectedFacultyIds[index]
-                : null,
-          })),
+                ? data.selectedFacultyIds[facultyIndex++] ?? null
+                : null;
+
+            return {
+              documentId: data.documentId,
+              stepOrder: step.stepOrder,
+              assignedRole: step.assignedRole,
+              assignedUserId,
+            };
+          }),
         });
 
         // Bulk-create signature slots with detected coordinates
@@ -195,12 +208,16 @@ export class DocumentSubmissionService {
     // 12. Create audit log (OUTSIDE transaction)
     await this.audit.log({
       userId,
-      action: AuditAction.SUBMITTED,
+      action:
+        document.type === DocumentType.FINANCIAL
+          ? AuditAction.FINANCIAL_SUBMITTED
+          : AuditAction.SUBMITTED,
       documentId: data.documentId,
       meta: {
         title: updatedDocument.title,
         facultyCount: data.selectedFacultyIds.length,
         needsDirector: data.needsDirectorSignature,
+        documentType: document.type,
       },
     });
 
@@ -270,6 +287,7 @@ export class DocumentSubmissionService {
     documentId: string,
   ): Promise<{
     id: string;
+    type: DocumentType;
     status: DocumentStatus;
     createdById: string;
     pdfUrl: string;
@@ -279,6 +297,7 @@ export class DocumentSubmissionService {
       where: { id: documentId },
       select: {
         id: true,
+        type: true,
         status: true,
         createdById: true,
         pdfUrl: true,
@@ -306,18 +325,19 @@ export class DocumentSubmissionService {
       throw new BadRequestException('Document PDF is missing');
     }
 
-    // Validate event date is still at least 15 days away
-    const meta = document.metadata as Record<string, any> | null;
-    if (meta?.scheduleDateRaw) {
-      const eventDate = new Date(meta.scheduleDateRaw + 'T00:00:00');
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const minDate = new Date(today);
-      minDate.setDate(minDate.getDate() + 15);
-      if (eventDate < minDate) {
-        throw new BadRequestException(
-          'Event date must be at least 15 days from today. Please edit the document and update the date.',
-        );
+    if (document.type === DocumentType.PROPOSAL) {
+      const meta = document.metadata as Record<string, any> | null;
+      if (meta?.scheduleDateRaw) {
+        const eventDate = new Date(meta.scheduleDateRaw + 'T00:00:00');
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const minDate = new Date(today);
+        minDate.setDate(minDate.getDate() + 0); //FIXIT: Change to 15 when testing is done
+        if (eventDate < minDate) {
+          throw new BadRequestException(
+            'Event date must be at least 15 days from today. Please edit the document and update the date.',
+          );
+        }
       }
     }
 

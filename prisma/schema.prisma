@@ -26,6 +26,11 @@ enum UserRole {
   DEAN_SW
 }
 
+enum DocumentType {
+  PROPOSAL
+  FINANCIAL
+}
+
 enum DocumentStatus {
   PREVIEW
   DRAFT
@@ -53,14 +58,22 @@ enum AuditAction {
   APPROVED
   REJECTED
   SKIPPED_ON_LEAVE
-  FILLED_FINANCIAL_TABLE
   DELETED
+
+  // Financial workflow
+  FINANCIAL_CREATED
+  FINANCIAL_SUBMITTED
+  FINANCIAL_APPROVED
+  FINANCIAL_REJECTED
+  FINANCIAL_DEADLINE_EXTENDED
+  FINANCIAL_REMINDER_SENT
 
   // Club lifecycle
   CLUB_CREATED
   CLUB_ACTIVATED
   CLUB_DEACTIVATED
   CLUB_UPDATED
+  CLUB_AUTO_DEACTIVATED
 
   // Faculty lifecycle
   FACULTY_CREATED
@@ -81,9 +94,9 @@ enum AuditAction {
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
   IP_BLOCKED
-  LOGIN_SUCCESS //unused
-  LOGIN_FAILED //unused
-  ACCESS_DENIED //unused
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  ACCESS_DENIED
 }
 
 model User {
@@ -137,12 +150,30 @@ model Document {
   clubId      String
   createdById String
 
+  type        DocumentType @default(PROPOSAL)
+
   status      DocumentStatus @default(DRAFT)
   currentStep Int            @default(1)
 
   pdfUrl String?
+
+  // ================= PROPOSAL =================
+  eventDate DateTime?
+
+  // ================= FINANCIAL =================
+  proposalId String?
+  proposal   Document?  @relation("ProposalToFinancial", fields: [proposalId], references: [id])
+  financialDocs Document[] @relation("ProposalToFinancial")
+
+  totalAmount Decimal?
   
-  // Store original form data for editing drafts
+  deadlineAt           DateTime?
+  extendedDeadlineAt   DateTime?
+  isDeadlineExtended   Boolean @default(false)
+
+  submittedAt DateTime?
+
+  // ================= SHARED =================
   metadata Json?
 
   club      Club @relation(fields: [clubId], references: [id])
@@ -154,6 +185,9 @@ model Document {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([type])
+  @@index([proposalId])
 }
 
 model DocumentFlowStep {

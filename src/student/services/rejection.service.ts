@@ -13,6 +13,7 @@ import {
   StepStatus,
   UserRole,
   AuditAction,
+  DocumentType,
 } from '@prisma/client';
 
 @Injectable()
@@ -72,6 +73,7 @@ export class RejectionService {
       where: { id: documentId },
       select: {
         id: true,
+        type: true,
         status: true,
         currentStep: true,
         title: true,
@@ -126,15 +128,19 @@ export class RejectionService {
     const stepName = this.slotGenerator.getStepName(
       currentStep.stepOrder,
       facultyCount,
+      document.type,
     );
 
     // 7. Update database (TRANSACTION - no PDF modification)
     // Check if budget was locked (OFFICE_CLERK step was already APPROVED)
-    const officeClerkStep = document.steps.find(
-      (s) =>
-        s.assignedRole === UserRole.OFFICE_CLERK &&
-        s.status === StepStatus.APPROVED,
-    );
+    const officeClerkStep =
+      document.type === DocumentType.PROPOSAL
+        ? document.steps.find(
+            (s) =>
+              s.assignedRole === UserRole.OFFICE_CLERK &&
+              s.status === StepStatus.APPROVED,
+          )
+        : null;
     const budgetWasLocked = !!officeClerkStep;
 
     const updatedDocument = await this.prisma.$transaction(async (tx) => {
@@ -189,7 +195,10 @@ export class RejectionService {
     // 8. Create audit log (OUTSIDE transaction)
     await this.audit.log({
       userId,
-      action: AuditAction.REJECTED,
+      action:
+        document.type === DocumentType.FINANCIAL
+          ? AuditAction.FINANCIAL_REJECTED
+          : AuditAction.REJECTED,
       documentId,
       meta: {
         title: updatedDocument.title,
@@ -322,6 +331,7 @@ export class RejectionService {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
       select: {
+        type: true,
         status: true,
         steps: {
           where: { status: StepStatus.REJECTED },
@@ -369,6 +379,7 @@ export class RejectionService {
         stepName: this.slotGenerator.getStepName(
           rejectedStep.stepOrder,
           facultyCount,
+          document.type,
         ),
         feedback: rejectedStep.feedback || 'No feedback provided',
         rejectedBy: rejectedStep.assignedUser?.name || 'Unknown',

@@ -104,6 +104,147 @@ export const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
 
+  financialApprovalTitleBlock: {
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+
+  financialApprovalDepartment: {
+    fontSize: 11,
+    marginBottom: 4,
+  },
+
+  financialApprovalTitle: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    textDecoration: 'underline',
+  },
+
+  financialApprovalHeaderRow: {
+    flexDirection: 'row',
+    borderBottom: '1 solid #000',
+    backgroundColor: '#f0f0f0',
+  },
+
+  financialApprovalHeaderCellSerial: {
+    width: '10%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+
+  financialApprovalHeaderCellSupplier: {
+    width: '26%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+  },
+
+  financialApprovalHeaderCellQty: {
+    width: '10%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+
+  financialApprovalHeaderCellRate: {
+    width: '16%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+    textAlign: 'right',
+  },
+
+  financialApprovalHeaderCellTotal: {
+    width: '16%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+    textAlign: 'right',
+  },
+
+  financialApprovalHeaderCellRemarks: {
+    width: '22%',
+    padding: 5,
+    fontSize: 8,
+    fontWeight: 'bold',
+  },
+
+  financialApprovalBodyRow: {
+    flexDirection: 'row',
+    borderBottom: '1 solid #000',
+    minHeight: 30,
+  },
+
+  financialApprovalBodyCellSerial: {
+    width: '10%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    textAlign: 'center',
+  },
+
+  financialApprovalBodyCellSupplier: {
+    width: '26%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+  },
+
+  financialApprovalBodyCellQty: {
+    width: '10%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    textAlign: 'center',
+  },
+
+  financialApprovalBodyCellRate: {
+    width: '16%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    textAlign: 'right',
+  },
+
+  financialApprovalBodyCellTotal: {
+    width: '16%',
+    borderRight: '1 solid #000',
+    padding: 5,
+    fontSize: 8,
+    textAlign: 'right',
+  },
+
+  financialApprovalBodyCellRemarks: {
+    width: '22%',
+    padding: 5,
+    fontSize: 8,
+  },
+
+  financialApprovalTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    padding: 6,
+    backgroundColor: '#f0f0f0',
+  },
+
+  financialApprovalTotalLabel: {
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+
+  financialApprovalTotalValue: {
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+
   // Signature styles
   signatureContainer: {
     marginBottom: 15,

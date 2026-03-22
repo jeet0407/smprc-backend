@@ -19,6 +19,7 @@ import {
   UserRole,
   AuditAction,
   Prisma,
+  DocumentType,
 } from '@prisma/client';
 
 @Injectable()
@@ -79,6 +80,7 @@ export class ApprovalService {
       where: { id: documentId },
       select: {
         id: true,
+        type: true,
         status: true,
         currentStep: true,
         pdfUrl: true,
@@ -141,6 +143,7 @@ export class ApprovalService {
       currentStep.stepOrder,
       currentStep.assignedRole,
       facultyCount,
+      document.type,
     );
 
     // 6. Get signature slot coordinates from database
@@ -211,12 +214,19 @@ export class ApprovalService {
       });
 
       // Budget locking: when OFFICE_CLERK approves, reserve proposed amounts
-      if (currentStep.assignedRole === UserRole.OFFICE_CLERK) {
+      if (
+        document.type === DocumentType.PROPOSAL &&
+        currentStep.assignedRole === UserRole.OFFICE_CLERK
+      ) {
         await this.lockBudget(tx, document);
       }
 
       // Budget deduction: when DEAN_SW approves (last step), deduct locked amounts
-      if (isLastStep && currentStep.assignedRole === UserRole.DEAN_SW) {
+      if (
+        document.type === DocumentType.PROPOSAL &&
+        isLastStep &&
+        currentStep.assignedRole === UserRole.DEAN_SW
+      ) {
         await this.deductBudget(tx, document);
       }
 
@@ -251,7 +261,10 @@ export class ApprovalService {
     // 13. Create audit log (OUTSIDE transaction)
     await this.audit.log({
       userId,
-      action: AuditAction.APPROVED,
+      action:
+        document.type === DocumentType.FINANCIAL
+          ? AuditAction.FINANCIAL_APPROVED
+          : AuditAction.APPROVED,
       documentId,
       meta: {
         title: updatedDocument.title,
@@ -259,14 +272,19 @@ export class ApprovalService {
         stepName: this.slotGenerator.getStepName(
           currentStep.stepOrder,
           facultyCount,
+          document.type,
         ),
         feedback: feedback || null,
         isComplete: isLastStep,
+        documentType: document.type,
       },
     });
 
     // Budget audit logging
-    if (currentStep.assignedRole === UserRole.OFFICE_CLERK) {
+    if (
+      document.type === DocumentType.PROPOSAL &&
+      currentStep.assignedRole === UserRole.OFFICE_CLERK
+    ) {
       const meta = (document.metadata as Record<string, unknown>) || {};
       const officeUse = (meta.officeUse as Record<string, unknown>) || {};
       await this.audit.log({
@@ -282,7 +300,11 @@ export class ApprovalService {
       });
     }
 
-    if (isLastStep && currentStep.assignedRole === UserRole.DEAN_SW) {
+    if (
+      document.type === DocumentType.PROPOSAL &&
+      isLastStep &&
+      currentStep.assignedRole === UserRole.DEAN_SW
+    ) {
       const meta = (document.metadata as Record<string, unknown>) || {};
       const officeUse = (meta.officeUse as Record<string, unknown>) || {};
       await this.audit.log({

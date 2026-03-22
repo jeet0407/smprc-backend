@@ -7,29 +7,44 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
 import { AuditService } from '../audit/audit.service';
-import { DocumentStatus, UserRole, AuditAction, Prisma } from '@prisma/client';
+import {
+  DocumentStatus,
+  UserRole,
+  AuditAction,
+  Prisma,
+  DocumentType,
+} from '@prisma/client';
 import { CreateDocumentDto } from './dto/create-document.dto';
+import { CreateFinancialDocumentDto } from './dto/create-financial-document.dto';
 import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 import {
   generateEventPDF,
+  generateFinancialApprovalPDF,
   type EventDocumentData,
   type FacultySignatureData,
+  type FinancialApprovalDocumentData,
+  type FinancialSupplierItem,
 } from './pdf';
 import { PdfAnchorLocatorService } from './services/pdf-anchor-locator.service';
 import {
   SignatureEmbeddingService,
   type SignatureCoordinates,
 } from './services/signature-embedding.service';
+import { SlotGeneratorService } from './services/slot-generator.service';
 import { Readable } from 'stream';
+import { PDFDocument } from 'pdf-lib';
 
 @Injectable()
 export class StudentService {
+  private static readonly INDIAN_TIME_ZONE = 'Asia/Kolkata';
+
   constructor(
     private prisma: PrismaService,
     private s3: S3Service,
     private audit: AuditService,
     private anchorLocator: PdfAnchorLocatorService,
     private signatureEmbedding: SignatureEmbeddingService,
+    private slotGenerator: SlotGeneratorService,
   ) {}
 
   // =========================
@@ -209,9 +224,12 @@ export class StudentService {
       select: {
         id: true,
         title: true,
+        type: true,
+        proposalId: true,
         status: true,
         currentStep: true,
         pdfUrl: true,
+        eventDate: true,
         createdAt: true,
         updatedAt: true,
         steps: {
@@ -252,6 +270,13 @@ export class StudentService {
           select: {
             id: true,
             name: true,
+          },
+        },
+        proposal: {
+          select: {
+            id: true,
+            title: true,
+            metadata: true,
           },
         },
         steps: {
@@ -396,6 +421,346 @@ export class StudentService {
     };
   }
 
+  async getEligibleFinancialProposals(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { clubId: true },
+    });
+
+    if (!user?.clubId) {
+      throw new NotFoundException('Club not found for this user');
+    }
+
+    const proposals = await this.prisma.document.findMany({
+      where: {
+        createdById: userId,
+        clubId: user.clubId,
+        type: DocumentType.PROPOSAL,
+        status: DocumentStatus.APPROVED,
+      },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        createdAt: true,
+        submittedAt: true,
+        eventDate: true,
+        metadata: true,
+        financialDocs: {
+          where: {
+            status: {
+              in: [
+                DocumentStatus.PREVIEW,
+                DocumentStatus.DRAFT,
+                DocumentStatus.IN_PROGRESS,
+                DocumentStatus.APPROVED,
+              ],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            type: true,
+            status: true,
+            title: true,
+            createdAt: true,
+          },
+        },
+      },
+      orderBy: {
+        eventDate: 'desc',
+      },
+    });
+
+    return proposals
+      .filter((proposal) => this.hasProposalEventDatePassed(proposal))
+      .map((proposal) => {
+        const metadata =
+          (proposal.metadata as Record<string, unknown> | null) || {};
+        const officeUse =
+          (metadata.officeUse as Record<string, unknown> | null) || {};
+        const scheduleDateRaw =
+          typeof metadata.scheduleDateRaw === 'string'
+            ? metadata.scheduleDateRaw
+            : null;
+        const existingFinancial = proposal.financialDocs[0] || null;
+        const estimatedCost =
+          Number(officeUse.proposedFromSponsor ?? 0) +
+          Number(officeUse.proposedFromAllocated ?? 0);
+
+        return {
+          id: proposal.id,
+          title: proposal.title,
+          eventDate:
+            proposal.eventDate ?? this.parseScheduleDateRaw(scheduleDateRaw),
+          submittedAt: proposal.submittedAt,
+          documentNumber: this.getStringValue(metadata.documentNumber),
+          chapterCode: this.getStringValue(metadata.chapterCode),
+          eventTitle:
+            this.getStringValue(metadata.eventTitle) || proposal.title,
+          estimatedCost,
+          existingFinancial,
+          canCreateFinancial: !existingFinancial,
+        };
+      });
+  }
+
+  private async getStudentUserWithClub(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        club: true,
+      },
+    });
+
+    if (!user || !user.club) {
+      throw new NotFoundException('User or club not found');
+    }
+
+    return user as typeof user & {
+      clubId: string;
+      club: NonNullable<typeof user.club>;
+    };
+  }
+
+  private async mapFacultySignatures(
+    facultySignatures: Array<{
+      facultyId: string;
+      designation: string;
+      mobileNumber: string;
+    }>,
+  ): Promise<FacultySignatureData[]> {
+    const facultyIds = facultySignatures.map((f) => f.facultyId);
+    const faculties = await this.prisma.user.findMany({
+      where: { id: { in: facultyIds }, role: UserRole.FACULTY },
+      select: { id: true, name: true, department: true },
+    });
+
+    return facultySignatures.map((sf) => {
+      const faculty = faculties.find((f) => f.id === sf.facultyId);
+      if (!faculty) {
+        throw new BadRequestException(`Faculty not found: ${sf.facultyId}`);
+      }
+      return {
+        facultyId: faculty.id,
+        facultyName: faculty.name,
+        department: faculty.department || '',
+        designation: sf.designation,
+        mobileNumber: sf.mobileNumber,
+      };
+    });
+  }
+
+  private validateFinancialBillFile(file?: Express.Multer.File | null) {
+    if (!file) {
+      throw new BadRequestException('Merged bills PDF is required');
+    }
+
+    if (file.mimetype !== 'application/pdf') {
+      throw new BadRequestException('Bills file must be a PDF');
+    }
+
+    return file;
+  }
+
+  private async mergePdfBuffers(
+    primaryPdfBuffer: Uint8Array,
+    annexurePdfBuffer?: Uint8Array,
+  ): Promise<Buffer> {
+    if (!annexurePdfBuffer) {
+      return Buffer.from(primaryPdfBuffer);
+    }
+
+    const primaryDoc = await PDFDocument.load(primaryPdfBuffer);
+    const annexureDoc = await PDFDocument.load(annexurePdfBuffer);
+    const annexurePages = await primaryDoc.copyPages(
+      annexureDoc,
+      annexureDoc.getPageIndices(),
+    );
+
+    annexurePages.forEach((page) => primaryDoc.addPage(page));
+
+    return Buffer.from(await primaryDoc.save());
+  }
+
+  private buildPdfUploadFile(
+    buffer: Buffer,
+    filename: string,
+  ): Express.Multer.File {
+    return {
+      buffer,
+      mimetype: 'application/pdf',
+      originalname: filename,
+      size: buffer.length,
+      fieldname: 'document',
+      encoding: '7bit',
+      stream: null as never,
+      destination: '',
+      filename,
+      path: '',
+    };
+  }
+
+  private getSafePdfFilename(name: string): string {
+    return `${name.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+  }
+
+  private toJsonValue<T>(value: T): Prisma.InputJsonValue {
+    return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  }
+
+  private normalizeDateDisplay(date: Date): string {
+    return date.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  private async prepareFinancialPdfData(
+    userId: string,
+    dto: CreateFinancialDocumentDto,
+    existingDocumentId?: string,
+  ): Promise<{
+    pdfData: FinancialApprovalDocumentData;
+    user: {
+      id: string;
+      clubId: string;
+      club: {
+        id: string;
+        name: string;
+      };
+    };
+    proposal: {
+      id: string;
+      title: string;
+      eventDate: Date | null;
+      createdById: string;
+      createdAt: Date;
+      metadata: Prisma.JsonValue | null;
+      submittedAt: Date | null;
+      financialDocs: Array<{ id: string; status: DocumentStatus }>;
+    };
+    supplierItems: FinancialSupplierItem[];
+  }> {
+    const user = await this.getStudentUserWithClub(userId);
+    const proposal = await this.prisma.document.findFirst({
+      where: {
+        id: dto.proposalId,
+        createdById: userId,
+        clubId: user.clubId,
+        type: DocumentType.PROPOSAL,
+        status: DocumentStatus.APPROVED,
+      },
+      select: {
+        id: true,
+        title: true,
+        eventDate: true,
+        createdById: true,
+        metadata: true,
+        submittedAt: true,
+        createdAt: true,
+        financialDocs: {
+          where: {
+            status: {
+              in: [
+                DocumentStatus.PREVIEW,
+                DocumentStatus.DRAFT,
+                DocumentStatus.IN_PROGRESS,
+                DocumentStatus.APPROVED,
+              ],
+            },
+          },
+          select: {
+            id: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!proposal) {
+      throw new NotFoundException(
+        'Approved proposal not found for financial document creation',
+      );
+    }
+
+    const proposalEventDateString = this.getProposalEventDateString(proposal);
+
+    if (!proposalEventDateString) {
+      throw new BadRequestException('Proposal event date is missing');
+    }
+
+    if (proposalEventDateString >= this.getCurrentIndianDateString()) {
+      throw new BadRequestException(
+        'Financial document can only be created after the proposal event date',
+      );
+    }
+
+    const duplicateFinancial = proposal.financialDocs.find(
+      (doc) =>
+        doc.status !== DocumentStatus.REJECTED && doc.id !== existingDocumentId,
+    );
+    if (duplicateFinancial) {
+      throw new BadRequestException(
+        'A financial document already exists for this proposal',
+      );
+    }
+
+    const proposalMetadata =
+      (proposal.metadata as Record<string, unknown> | null) || {};
+    const proposalOfficeUse =
+      (proposalMetadata.officeUse as Record<string, unknown> | null) || {};
+    const facultySignatures = await this.mapFacultySignatures(
+      dto.facultySignatures,
+    );
+    const supplierItems = dto.supplierItems.map((item) => ({
+      supplierName: item.supplierName,
+      quantity: item.quantity,
+      rateWithGst: item.rateWithGst,
+      totalAmount: item.totalAmount,
+      remarks: item.remarks || '',
+    }));
+    const estimatedCost =
+      Number(proposalOfficeUse.proposedFromSponsor ?? 0) +
+      Number(proposalOfficeUse.proposedFromAllocated ?? 0);
+
+    return {
+      pdfData: {
+        documentNumber: this.getStringValue(proposalMetadata.documentNumber),
+        submissionDate: this.normalizeDateDisplay(new Date()),
+        departmentName: 'Student Council',
+        itemName:
+          this.getStringValue(proposalMetadata.eventTitle) || proposal.title,
+        approvalNoteNumber: this.getStringValue(
+          proposalMetadata.documentNumber,
+        ),
+        approvalNoteDate: proposal.submittedAt
+          ? this.normalizeDateDisplay(proposal.submittedAt)
+          : this.normalizeDateDisplay(proposal.createdAt ?? new Date()),
+        estimatedCost,
+        budgetHead: this.getStringValue(proposalMetadata.chapterCode),
+        tenderId: dto.tenderId,
+        tenderRefNo: dto.tenderRefNo,
+        modeOfProcurement: dto.modeOfProcurement,
+        supplierItems,
+        studentSignature: dto.studentSignature,
+        facultySignatures,
+        needsDirectorSignature: dto.needsDirectorSignature,
+      },
+      user: {
+        id: user.id,
+        clubId: user.clubId,
+        club: {
+          id: user.club.id,
+          name: user.club.name,
+        },
+      },
+      proposal,
+      supplierItems,
+    };
+  }
+
   // =========================
   // Generate PDF data from DTO
   // =========================
@@ -416,17 +781,7 @@ export class StudentService {
       };
     };
   }> {
-    // Get user and club data
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        club: true,
-      },
-    });
-
-    if (!user || !user.club) {
-      throw new NotFoundException('User or club not found');
-    }
+    const user = await this.getStudentUserWithClub(userId);
 
     // Validate budget constraints
     const allocatedRemaining =
@@ -445,26 +800,8 @@ export class StudentService {
     }
 
     // Fetch faculty details
-    const facultyIds = dto.facultySignatures.map((f) => f.facultyId);
-    const faculties = await this.prisma.user.findMany({
-      where: { id: { in: facultyIds }, role: UserRole.FACULTY },
-      select: { id: true, name: true, department: true },
-    });
-
-    const facultySignatures: FacultySignatureData[] = dto.facultySignatures.map(
-      (sf) => {
-        const faculty = faculties.find((f) => f.id === sf.facultyId);
-        if (!faculty) {
-          throw new BadRequestException(`Faculty not found: ${sf.facultyId}`);
-        }
-        return {
-          facultyId: faculty.id,
-          facultyName: faculty.name,
-          department: faculty.department || '',
-          designation: sf.designation,
-          mobileNumber: sf.mobileNumber,
-        };
-      },
+    const facultySignatures = await this.mapFacultySignatures(
+      dto.facultySignatures,
     );
 
     // Prepare PDF data
@@ -498,10 +835,7 @@ export class StudentService {
 
     return {
       pdfData,
-      user: user as typeof user & {
-        clubId: string;
-        club: NonNullable<typeof user.club>;
-      },
+      user,
     };
   }
 
@@ -580,6 +914,17 @@ export class StudentService {
     return await generateEventPDF(pdfData);
   }
 
+  async generateFinancialDocumentPdf(
+    userId: string,
+    dto: CreateFinancialDocumentDto,
+    billsPdf?: Express.Multer.File,
+  ): Promise<Buffer> {
+    const { pdfData } = await this.prepareFinancialPdfData(userId, dto);
+    const basePdf = await generateFinancialApprovalPDF(pdfData);
+    const billsFile = this.validateFinancialBillFile(billsPdf);
+    return await this.mergePdfBuffers(basePdf, billsFile.buffer);
+  }
+
   // =========================
   // Create PREVIEW Document (metadata only, no PDF/S3)
   // =========================
@@ -596,6 +941,7 @@ export class StudentService {
         status: 'PREVIEW' as DocumentStatus,
         currentStep: 0,
         pdfUrl: null,
+        eventDate: this.parseScheduleDateRaw(dto.scheduleDateRaw),
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         metadata: JSON.parse(JSON.stringify(dto)),
         // Create workflow steps (they'll be used when converting to DRAFT/IN_PROGRESS)
@@ -670,6 +1016,7 @@ export class StudentService {
         status: initialStatus,
         currentStep: initialStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
         pdfUrl: pdfKey,
+        eventDate: this.parseScheduleDateRaw(dto.scheduleDateRaw),
         // Store form data for editing drafts later
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         metadata: JSON.parse(JSON.stringify(dto)),
@@ -700,6 +1047,105 @@ export class StudentService {
 
     return {
       message: 'Document created successfully',
+      document: {
+        id: document.id,
+        title: document.title,
+        status: document.status,
+        pdfUrl: await this.s3.getSignedUrl(pdfKey),
+      },
+    };
+  }
+
+  async createFinancialDocument(
+    userId: string,
+    dto: CreateFinancialDocumentDto,
+    billsPdf: Express.Multer.File,
+    initialStatus: DocumentStatus = DocumentStatus.DRAFT,
+  ) {
+    const billsFile = this.validateFinancialBillFile(billsPdf);
+    const { pdfData, user, proposal, supplierItems } =
+      await this.prepareFinancialPdfData(userId, dto);
+
+    const rawPdfBuffer = await generateFinancialApprovalPDF(pdfData);
+    const signedBasePdf = await this.embedStudentSignatureIntoPdf(
+      rawPdfBuffer,
+      userId,
+    );
+    const mergedPdfBuffer = await this.mergePdfBuffers(
+      signedBasePdf,
+      billsFile.buffer,
+    );
+
+    const pdfKey = await this.s3.uploadDocument(
+      this.buildPdfUploadFile(
+        mergedPdfBuffer,
+        this.getSafePdfFilename(`financial_${proposal.id}`),
+      ),
+    );
+
+    const workflowSteps = this.slotGenerator.generateWorkflowSteps(
+      dto.facultySignatures.map((signature) => signature.facultyId),
+      DocumentType.FINANCIAL,
+    );
+    let createFacultyIndex = 0;
+
+    const document = await this.prisma.document.create({
+      data: {
+        title: `${pdfData.itemName} Financial Approval`,
+        type: DocumentType.FINANCIAL,
+        proposalId: proposal.id,
+        clubId: user.clubId,
+        createdById: userId,
+        status: initialStatus,
+        currentStep: initialStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
+        pdfUrl: pdfKey,
+        eventDate: proposal.eventDate,
+        totalAmount: supplierItems.reduce(
+          (sum, item) => sum + item.totalAmount,
+          0,
+        ),
+        metadata: this.toJsonValue({
+          tenderId: dto.tenderId,
+          tenderRefNo: dto.tenderRefNo,
+          modeOfProcurement: dto.modeOfProcurement,
+          supplierItems,
+          studentSignature: dto.studentSignature,
+          facultySignatures: dto.facultySignatures,
+          needsDirectorSignature: dto.needsDirectorSignature,
+          billsPdfFileName: billsFile.originalname,
+        }),
+        steps: {
+          create: workflowSteps.map((step) => {
+            const assignedUserId =
+              step.assignedRole === UserRole.FACULTY
+                ? dto.facultySignatures[createFacultyIndex++]?.facultyId || null
+                : null;
+
+            return {
+              stepOrder: step.stepOrder,
+              assignedRole: step.assignedRole,
+              assignedUserId,
+            };
+          }),
+        },
+      },
+      include: {
+        steps: true,
+      },
+    });
+
+    await this.audit.log({
+      userId,
+      action: AuditAction.FINANCIAL_CREATED,
+      documentId: document.id,
+      meta: {
+        proposalId: proposal.id,
+        title: document.title,
+      },
+    });
+
+    return {
+      message: 'Financial document created successfully',
       document: {
         id: document.id,
         title: document.title,
@@ -761,6 +1207,7 @@ export class StudentService {
         data: {
           title: dto.eventTitle,
           status: 'PREVIEW' as DocumentStatus,
+          eventDate: this.parseScheduleDateRaw(dto.scheduleDateRaw),
           // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
           metadata: JSON.parse(JSON.stringify(dto)),
           updatedAt: new Date(),
@@ -817,6 +1264,7 @@ export class StudentService {
         pdfUrl: newPdfKey,
         status: targetStatus,
         currentStep: targetStatus === DocumentStatus.IN_PROGRESS ? 1 : 0,
+        eventDate: this.parseScheduleDateRaw(dto.scheduleDateRaw),
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         metadata: JSON.parse(JSON.stringify(dto)),
         updatedAt: new Date(),
@@ -835,6 +1283,139 @@ export class StudentService {
 
     return {
       message: 'Document updated successfully',
+      document: {
+        id: updatedDocument.id,
+        title: updatedDocument.title,
+        status: updatedDocument.status,
+        pdfUrl: await this.s3.getSignedUrl(newPdfKey),
+      },
+    };
+  }
+
+  async updateFinancialDocument(
+    userId: string,
+    documentId: string,
+    dto: CreateFinancialDocumentDto,
+    billsPdf: Express.Multer.File,
+  ) {
+    const existingDocument = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        createdById: true,
+        pdfUrl: true,
+        proposalId: true,
+      },
+    });
+
+    if (!existingDocument) {
+      throw new NotFoundException('Financial document not found');
+    }
+
+    if (existingDocument.createdById !== userId) {
+      throw new ForbiddenException(
+        'You do not have permission to update this financial document',
+      );
+    }
+
+    if (existingDocument.type !== DocumentType.FINANCIAL) {
+      throw new BadRequestException('Document is not a financial document');
+    }
+
+    if (existingDocument.status !== DocumentStatus.DRAFT) {
+      throw new BadRequestException(
+        'Only financial draft documents can be updated',
+      );
+    }
+
+    const billsFile = this.validateFinancialBillFile(billsPdf);
+    const { pdfData, proposal, supplierItems } =
+      await this.prepareFinancialPdfData(userId, dto, documentId);
+
+    if (existingDocument.proposalId !== proposal.id) {
+      throw new BadRequestException(
+        'Financial document proposal link cannot be changed',
+      );
+    }
+
+    const rawPdfBuffer = await generateFinancialApprovalPDF(pdfData);
+    const signedBasePdf = await this.embedStudentSignatureIntoPdf(
+      rawPdfBuffer,
+      userId,
+    );
+    const mergedPdfBuffer = await this.mergePdfBuffers(
+      signedBasePdf,
+      billsFile.buffer,
+    );
+
+    const newPdfKey = await this.s3.uploadDocument(
+      this.buildPdfUploadFile(
+        mergedPdfBuffer,
+        this.getSafePdfFilename(`financial_${proposal.id}`),
+      ),
+    );
+
+    if (existingDocument.pdfUrl) {
+      await this.s3.deleteFile(existingDocument.pdfUrl).catch(() => undefined);
+    }
+
+    const workflowSteps = this.slotGenerator.generateWorkflowSteps(
+      dto.facultySignatures.map((signature) => signature.facultyId),
+      DocumentType.FINANCIAL,
+    );
+
+    const updatedDocument = await this.prisma.$transaction(async (tx) => {
+      let updateFacultyIndex = 0;
+
+      await tx.documentFlowStep.deleteMany({
+        where: { documentId },
+      });
+
+      await tx.documentFlowStep.createMany({
+        data: workflowSteps.map((step) => {
+          const assignedUserId =
+            step.assignedRole === UserRole.FACULTY
+              ? dto.facultySignatures[updateFacultyIndex++]?.facultyId || null
+              : null;
+
+          return {
+            documentId,
+            stepOrder: step.stepOrder,
+            assignedRole: step.assignedRole,
+            assignedUserId,
+          };
+        }),
+      });
+
+      return tx.document.update({
+        where: { id: documentId },
+        data: {
+          title: `${pdfData.itemName} Financial Approval`,
+          pdfUrl: newPdfKey,
+          eventDate: proposal.eventDate,
+          totalAmount: supplierItems.reduce(
+            (sum, item) => sum + item.totalAmount,
+            0,
+          ),
+          metadata: this.toJsonValue({
+            tenderId: dto.tenderId,
+            tenderRefNo: dto.tenderRefNo,
+            modeOfProcurement: dto.modeOfProcurement,
+            supplierItems,
+            studentSignature: dto.studentSignature,
+            facultySignatures: dto.facultySignatures,
+            needsDirectorSignature: dto.needsDirectorSignature,
+            billsPdfFileName: billsFile.originalname,
+          }),
+          updatedAt: new Date(),
+        },
+      });
+    });
+
+    return {
+      message: 'Financial document updated successfully',
       document: {
         id: updatedDocument.id,
         title: updatedDocument.title,
@@ -964,5 +1545,63 @@ export class StudentService {
         status: updated.status,
       },
     };
+  }
+
+  private parseScheduleDateRaw(scheduleDateRaw?: string | null): Date | null {
+    if (!scheduleDateRaw) {
+      return null;
+    }
+
+    return new Date(`${scheduleDateRaw}T12:00:00.000Z`);
+  }
+
+  private getCurrentIndianDateString() {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: StudentService.INDIAN_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }
+
+  private getDateStringInIndia(date: Date) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: StudentService.INDIAN_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  }
+
+  private getProposalEventDateString(proposal: {
+    eventDate: Date | null;
+    metadata?: Prisma.JsonValue | null;
+  }) {
+    if (proposal.eventDate) {
+      return this.getDateStringInIndia(new Date(proposal.eventDate));
+    }
+
+    const metadata =
+      (proposal.metadata as Record<string, unknown> | null) || null;
+    const scheduleDateRaw = metadata?.scheduleDateRaw;
+
+    return typeof scheduleDateRaw === 'string' ? scheduleDateRaw : null;
+  }
+
+  private getStringValue(value: unknown) {
+    return typeof value === 'string' ? value : '';
+  }
+
+  private hasProposalEventDatePassed(proposal: {
+    eventDate: Date | null;
+    metadata?: Prisma.JsonValue | null;
+  }) {
+    const proposalEventDateString = this.getProposalEventDateString(proposal);
+
+    if (!proposalEventDateString) {
+      return false;
+    }
+
+    return proposalEventDateString < this.getCurrentIndianDateString();
   }
 }

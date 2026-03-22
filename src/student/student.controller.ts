@@ -22,6 +22,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole, DocumentStatus } from '@prisma/client';
 import { CreateDocumentDto } from './dto/create-document.dto';
+import { CreateFinancialDocumentDto } from './dto/create-financial-document.dto';
 import { SubmitDocumentDto } from './dto/submit-document.dto';
 import { ApproveDocumentDto } from './dto/approve-document.dto';
 import { RejectDocumentDto } from './dto/reject-document.dto';
@@ -30,6 +31,8 @@ import { ApprovalService } from './services/approval.service';
 import { RejectionService } from './services/rejection.service';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.STUDENT_HEAD)
@@ -41,6 +44,35 @@ export class StudentController {
     private readonly approvalService: ApprovalService,
     private readonly rejectionService: RejectionService,
   ) {}
+
+  private async parseFinancialPayload(
+    rawPayload: unknown,
+  ): Promise<CreateFinancialDocumentDto> {
+    if (typeof rawPayload !== 'string') {
+      throw new BadRequestException('Financial payload is required');
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawPayload);
+    } catch {
+      throw new BadRequestException('Invalid financial payload JSON');
+    }
+
+    const dto = plainToInstance(CreateFinancialDocumentDto, parsed);
+    const errors = await validate(dto);
+
+    if (errors.length > 0) {
+      const constraints = errors
+        .flatMap((error) => Object.values(error.constraints || {}))
+        .filter(Boolean);
+      throw new BadRequestException(
+        constraints[0] || 'Invalid financial document payload',
+      );
+    }
+
+    return dto;
+  }
 
   // Profile
   @Get('profile')
@@ -143,6 +175,43 @@ export class StudentController {
     return new StreamableFile(Readable.from(pdfBuffer));
   }
 
+  @Get('financial/proposals')
+  getEligibleFinancialProposals(@Req() req: Request) {
+    return this.studentService.getEligibleFinancialProposals(req.user!.id);
+  }
+
+  @Post('financial/preview')
+  @UseInterceptors(
+    FileInterceptor('billsPdf', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (req, file, cb) => {
+        if (file.mimetype !== 'application/pdf') {
+          cb(new BadRequestException('Only PDF bills are allowed'), false);
+        } else {
+          cb(null, true);
+        }
+      },
+    }),
+  )
+  async previewFinancialDocument(
+    @Req() req: Request,
+    @Body('payload') payload: string,
+    @UploadedFile() billsPdf: Express.Multer.File,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const dto = await this.parseFinancialPayload(payload);
+    const pdfBuffer = await this.studentService.generateFinancialDocumentPdf(
+      req.user!.id,
+      dto,
+      billsPdf,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'inline; filename="financial-preview.pdf"',
+    });
+    return new StreamableFile(Readable.from(pdfBuffer));
+  }
+
   // Create new document with PDF generation (or preview-only with metadata)
   @Post('documents')
   createDocument(
@@ -158,6 +227,32 @@ export class StudentController {
         ? DocumentStatus.IN_PROGRESS
         : DocumentStatus.DRAFT;
     return this.studentService.createDocument(req.user!.id, dto, initialStatus);
+  }
+
+  @Post('financial/documents')
+  @UseInterceptors(
+    FileInterceptor('billsPdf', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (req, file, cb) => {
+        if (file.mimetype !== 'application/pdf') {
+          cb(new BadRequestException('Only PDF bills are allowed'), false);
+        } else {
+          cb(null, true);
+        }
+      },
+    }),
+  )
+  async createFinancialDocument(
+    @Req() req: Request,
+    @Body('payload') payload: string,
+    @UploadedFile() billsPdf: Express.Multer.File,
+  ) {
+    const dto = await this.parseFinancialPayload(payload);
+    return this.studentService.createFinancialDocument(
+      req.user!.id,
+      dto,
+      billsPdf,
+    );
   }
 
   // Update document (handles PREVIEW and DRAFT)
@@ -180,6 +275,34 @@ export class StudentController {
       documentId,
       dto,
       newStatus,
+    );
+  }
+
+  @Patch('financial/documents/:id')
+  @UseInterceptors(
+    FileInterceptor('billsPdf', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (req, file, cb) => {
+        if (file.mimetype !== 'application/pdf') {
+          cb(new BadRequestException('Only PDF bills are allowed'), false);
+        } else {
+          cb(null, true);
+        }
+      },
+    }),
+  )
+  async updateFinancialDraftDocument(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body('payload') payload: string,
+    @UploadedFile() billsPdf: Express.Multer.File,
+  ) {
+    const dto = await this.parseFinancialPayload(payload);
+    return this.studentService.updateFinancialDocument(
+      req.user!.id,
+      documentId,
+      dto,
+      billsPdf,
     );
   }
 

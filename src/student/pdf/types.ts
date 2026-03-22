@@ -28,6 +28,14 @@ export interface OfficeUseData {
   proposedFromAllocated: number;
 }
 
+export interface FinancialSupplierItem {
+  supplierName: string;
+  quantity: number;
+  rateWithGst: number;
+  totalAmount: number;
+  remarks?: string;
+}
+
 export interface EventDocumentData {
   // Document metadata
   documentNumber: string;
@@ -60,5 +68,23 @@ export interface EventDocumentData {
   officeUse: OfficeUseData;
 
   // Section 7: Optional Director Signature
+  needsDirectorSignature: boolean;
+}
+
+export interface FinancialApprovalDocumentData {
+  documentNumber: string;
+  submissionDate: string;
+  departmentName: string;
+  itemName: string;
+  approvalNoteNumber: string;
+  approvalNoteDate: string;
+  estimatedCost: number;
+  budgetHead: string;
+  tenderId: string;
+  tenderRefNo: string;
+  modeOfProcurement: string;
+  supplierItems: FinancialSupplierItem[];
+  studentSignature: StudentSignatureData;
+  facultySignatures: FacultySignatureData[];
   needsDirectorSignature: boolean;
 }

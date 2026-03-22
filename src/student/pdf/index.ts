@@ -2,7 +2,8 @@
 import React from 'react';
 import ReactPDF from '@react-pdf/renderer';
 import { EventDocument } from './EventDocument';
-import type { EventDocumentData } from './types';
+import { FinancialApprovalDocument } from './FinancialApprovalDocument';
+import type { EventDocumentData, FinancialApprovalDocumentData } from './types';
 
 // Polyfill DOMMatrix for Node.js environment
 if (typeof global.DOMMatrix === 'undefined') {
@@ -149,6 +150,21 @@ export async function generateEventPDF(
 ): Promise<Buffer> {
   const stream = await ReactPDF.renderToStream(
     React.createElement(EventDocument, { data }),
+  );
+
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+  });
+}
+
+export async function generateFinancialApprovalPDF(
+  data: FinancialApprovalDocumentData,
+): Promise<Buffer> {
+  const stream = await ReactPDF.renderToStream(
+    React.createElement(FinancialApprovalDocument, { data }),
   );
 
   return new Promise((resolve, reject) => {
