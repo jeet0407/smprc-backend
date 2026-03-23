@@ -551,6 +551,63 @@ export class StudentService {
     });
   }
 
+  private getProposalFinancialSignatureConfig(
+    metadata: Prisma.JsonValue | null,
+    needsDirectorSignatureOverride?: boolean,
+  ) {
+    const proposalMetadata = (metadata as Record<string, unknown> | null) || {};
+    const rawFacultySignatures = proposalMetadata.facultySignatures;
+    const facultySignatures = Array.isArray(rawFacultySignatures)
+      ? rawFacultySignatures
+          .map((signature) => {
+            if (
+              !signature ||
+              typeof signature !== 'object' ||
+              Array.isArray(signature)
+            ) {
+              return null;
+            }
+
+            const record = signature as Record<string, unknown>;
+            const facultyId = this.getStringValue(record.facultyId);
+            const designation = this.getStringValue(record.designation);
+            const mobileNumber = this.getStringValue(record.mobileNumber);
+
+            if (!facultyId || !designation || !mobileNumber) {
+              return null;
+            }
+
+            return {
+              facultyId,
+              designation,
+              mobileNumber,
+            };
+          })
+          .filter(
+            (
+              signature,
+            ): signature is {
+              facultyId: string;
+              designation: string;
+              mobileNumber: string;
+            } => signature !== null,
+          )
+      : [];
+
+    if (facultySignatures.length === 0) {
+      throw new BadRequestException(
+        'Linked proposal is missing faculty signatures for financial approval',
+      );
+    }
+
+    return {
+      facultySignatures,
+      needsDirectorSignature:
+        needsDirectorSignatureOverride ??
+        (proposalMetadata.needsDirectorSignature === true),
+    };
+  }
+
   private validateFinancialBillFile(file?: Express.Multer.File | null) {
     if (!file) {
       throw new BadRequestException('Merged bills PDF is required');
@@ -642,7 +699,14 @@ export class StudentService {
       financialDocs: Array<{ id: string; status: DocumentStatus }>;
     };
     supplierItems: FinancialSupplierItem[];
+    inheritedFacultySignatures: Array<{
+      facultyId: string;
+      designation: string;
+      mobileNumber: string;
+    }>;
+    needsDirectorSignature: boolean;
   }> {
+    const currentFinancialDocumentId = existingDocumentId ?? dto.documentId;
     const user = await this.getStudentUserWithClub(userId);
     const proposal = await this.prisma.document.findFirst({
       where: {
@@ -699,7 +763,8 @@ export class StudentService {
 
     const duplicateFinancial = proposal.financialDocs.find(
       (doc) =>
-        doc.status !== DocumentStatus.REJECTED && doc.id !== existingDocumentId,
+        doc.status !== DocumentStatus.REJECTED &&
+        doc.id !== currentFinancialDocumentId,
     );
     if (duplicateFinancial) {
       throw new BadRequestException(
@@ -711,8 +776,12 @@ export class StudentService {
       (proposal.metadata as Record<string, unknown> | null) || {};
     const proposalOfficeUse =
       (proposalMetadata.officeUse as Record<string, unknown> | null) || {};
+    const inheritedSignatureConfig = this.getProposalFinancialSignatureConfig(
+      proposal.metadata,
+      dto.needsDirectorSignature,
+    );
     const facultySignatures = await this.mapFacultySignatures(
-      dto.facultySignatures,
+      inheritedSignatureConfig.facultySignatures,
     );
     const supplierItems = dto.supplierItems.map((item) => ({
       supplierName: item.supplierName,
@@ -744,9 +813,8 @@ export class StudentService {
         tenderRefNo: dto.tenderRefNo,
         modeOfProcurement: dto.modeOfProcurement,
         supplierItems,
-        studentSignature: dto.studentSignature,
         facultySignatures,
-        needsDirectorSignature: dto.needsDirectorSignature,
+        needsDirectorSignature: inheritedSignatureConfig.needsDirectorSignature,
       },
       user: {
         id: user.id,
@@ -758,6 +826,8 @@ export class StudentService {
       },
       proposal,
       supplierItems,
+      inheritedFacultySignatures: inheritedSignatureConfig.facultySignatures,
+      needsDirectorSignature: inheritedSignatureConfig.needsDirectorSignature,
     };
   }
 
@@ -1063,16 +1133,18 @@ export class StudentService {
     initialStatus: DocumentStatus = DocumentStatus.DRAFT,
   ) {
     const billsFile = this.validateFinancialBillFile(billsPdf);
-    const { pdfData, user, proposal, supplierItems } =
-      await this.prepareFinancialPdfData(userId, dto);
+    const {
+      pdfData,
+      user,
+      proposal,
+      supplierItems,
+      inheritedFacultySignatures,
+      needsDirectorSignature,
+    } = await this.prepareFinancialPdfData(userId, dto);
 
     const rawPdfBuffer = await generateFinancialApprovalPDF(pdfData);
-    const signedBasePdf = await this.embedStudentSignatureIntoPdf(
-      rawPdfBuffer,
-      userId,
-    );
     const mergedPdfBuffer = await this.mergePdfBuffers(
-      signedBasePdf,
+      rawPdfBuffer,
       billsFile.buffer,
     );
 
@@ -1084,7 +1156,7 @@ export class StudentService {
     );
 
     const workflowSteps = this.slotGenerator.generateWorkflowSteps(
-      dto.facultySignatures.map((signature) => signature.facultyId),
+      inheritedFacultySignatures.map((signature) => signature.facultyId),
       DocumentType.FINANCIAL,
     );
     let createFacultyIndex = 0;
@@ -1109,16 +1181,16 @@ export class StudentService {
           tenderRefNo: dto.tenderRefNo,
           modeOfProcurement: dto.modeOfProcurement,
           supplierItems,
-          studentSignature: dto.studentSignature,
-          facultySignatures: dto.facultySignatures,
-          needsDirectorSignature: dto.needsDirectorSignature,
+          facultySignatures: inheritedFacultySignatures,
+          needsDirectorSignature,
           billsPdfFileName: billsFile.originalname,
         }),
         steps: {
           create: workflowSteps.map((step) => {
             const assignedUserId =
               step.assignedRole === UserRole.FACULTY
-                ? dto.facultySignatures[createFacultyIndex++]?.facultyId || null
+                ? inheritedFacultySignatures[createFacultyIndex++]?.facultyId ||
+                  null
                 : null;
 
             return {
@@ -1331,8 +1403,13 @@ export class StudentService {
     }
 
     const billsFile = this.validateFinancialBillFile(billsPdf);
-    const { pdfData, proposal, supplierItems } =
-      await this.prepareFinancialPdfData(userId, dto, documentId);
+    const {
+      pdfData,
+      proposal,
+      supplierItems,
+      inheritedFacultySignatures,
+      needsDirectorSignature,
+    } = await this.prepareFinancialPdfData(userId, dto, documentId);
 
     if (existingDocument.proposalId !== proposal.id) {
       throw new BadRequestException(
@@ -1341,12 +1418,8 @@ export class StudentService {
     }
 
     const rawPdfBuffer = await generateFinancialApprovalPDF(pdfData);
-    const signedBasePdf = await this.embedStudentSignatureIntoPdf(
-      rawPdfBuffer,
-      userId,
-    );
     const mergedPdfBuffer = await this.mergePdfBuffers(
-      signedBasePdf,
+      rawPdfBuffer,
       billsFile.buffer,
     );
 
@@ -1362,7 +1435,7 @@ export class StudentService {
     }
 
     const workflowSteps = this.slotGenerator.generateWorkflowSteps(
-      dto.facultySignatures.map((signature) => signature.facultyId),
+      inheritedFacultySignatures.map((signature) => signature.facultyId),
       DocumentType.FINANCIAL,
     );
 
@@ -1377,7 +1450,8 @@ export class StudentService {
         data: workflowSteps.map((step) => {
           const assignedUserId =
             step.assignedRole === UserRole.FACULTY
-              ? dto.facultySignatures[updateFacultyIndex++]?.facultyId || null
+              ? inheritedFacultySignatures[updateFacultyIndex++]?.facultyId ||
+                null
               : null;
 
           return {
@@ -1404,9 +1478,8 @@ export class StudentService {
             tenderRefNo: dto.tenderRefNo,
             modeOfProcurement: dto.modeOfProcurement,
             supplierItems,
-            studentSignature: dto.studentSignature,
-            facultySignatures: dto.facultySignatures,
-            needsDirectorSignature: dto.needsDirectorSignature,
+            facultySignatures: inheritedFacultySignatures,
+            needsDirectorSignature,
             billsPdfFileName: billsFile.originalname,
           }),
           updatedAt: new Date(),

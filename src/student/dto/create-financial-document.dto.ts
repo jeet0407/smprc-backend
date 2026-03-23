@@ -76,6 +76,10 @@ export class FinancialStudentSignatureDto {
 }
 
 export class CreateFinancialDocumentDto {
+  @IsOptional()
+  @IsUUID()
+  documentId?: string;
+
   @IsUUID()
   proposalId: string;
 
@@ -100,16 +104,18 @@ export class CreateFinancialDocumentDto {
   @Type(() => FinancialSupplierItemDto)
   supplierItems: FinancialSupplierItemDto[];
 
+  @IsOptional()
   @ValidateNested()
   @Type(() => FinancialStudentSignatureDto)
-  studentSignature: FinancialStudentSignatureDto;
+  studentSignature?: FinancialStudentSignatureDto;
 
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => FinancialFacultySignatureDto)
-  facultySignatures: FinancialFacultySignatureDto[];
+  facultySignatures?: FinancialFacultySignatureDto[];
 
+  @IsOptional()
   @IsBoolean()
-  needsDirectorSignature: boolean;
+  needsDirectorSignature?: boolean;
 }

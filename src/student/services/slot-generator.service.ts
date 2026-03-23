@@ -30,12 +30,14 @@ export class SlotGeneratorService {
   ): SlotDefinition[] {
     const slots: SlotDefinition[] = [];
 
-    // Student signature (auto-signed on submission)
-    slots.push({
-      slotKey: 'student_signature',
-      assignedStep: 0, // Step 0 = student (before workflow starts)
-      assignedRole: UserRole.STUDENT_HEAD,
-    });
+    if (documentType !== DocumentType.FINANCIAL) {
+      // Student signature (auto-signed on submission)
+      slots.push({
+        slotKey: 'student_signature',
+        assignedStep: 0, // Step 0 = student (before workflow starts)
+        assignedRole: UserRole.STUDENT_HEAD,
+      });
+    }
 
     // Faculty signatures (dynamic count)
     // Step 1 onwards for faculty based on count
@@ -59,8 +61,13 @@ export class SlotGeneratorService {
           assignedRole: UserRole.CHAIRMAN_F_SW,
         },
         {
-          slotKey: 'dean_signature',
+          slotKey: 'associate_dean_signature',
           assignedStep: officeStartStep + 1,
+          assignedRole: UserRole.ASSOCIATE_DEAN_SW,
+        },
+        {
+          slotKey: 'dean_signature',
+          assignedStep: officeStartStep + 2,
           assignedRole: UserRole.DEAN_SW,
         },
       );
@@ -130,6 +137,10 @@ export class SlotGeneratorService {
         },
         {
           stepOrder: officeStartStep + 1,
+          assignedRole: UserRole.ASSOCIATE_DEAN_SW,
+        },
+        {
+          stepOrder: officeStartStep + 2,
           assignedRole: UserRole.DEAN_SW,
         },
       );
@@ -189,6 +200,8 @@ export class SlotGeneratorService {
         case 0:
           return 'chairman_signature';
         case 1:
+          return 'associate_dean_signature';
+        case 2:
           return 'dean_signature';
         default:
           throw new Error(`Invalid step order ${stepOrder} for role ${role}`);
@@ -230,7 +243,7 @@ export class SlotGeneratorService {
     documentType: DocumentType = DocumentType.PROPOSAL,
   ): number {
     return documentType === DocumentType.FINANCIAL
-      ? facultyCount + 2
+      ? facultyCount + 3
       : facultyCount + 4;
   }
 
@@ -278,6 +291,8 @@ export class SlotGeneratorService {
         case 0:
           return 'Chairman F&SW';
         case 1:
+          return 'Associate Dean SW';
+        case 2:
           return 'Dean SW';
         default:
           return 'Unknown';

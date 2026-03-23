@@ -84,7 +84,6 @@ export interface FinancialApprovalDocumentData {
   tenderRefNo: string;
   modeOfProcurement: string;
   supplierItems: FinancialSupplierItem[];
-  studentSignature: StudentSignatureData;
   facultySignatures: FacultySignatureData[];
   needsDirectorSignature: boolean;
 }

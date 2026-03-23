@@ -3,7 +3,6 @@ import React from 'react';
 import { Document, Image, Page, Text, View } from '@react-pdf/renderer';
 import { styles } from './styles';
 import { TwoColumnTable } from './components/TwoColumnTable';
-import { SignatureBlock } from './components/SignatureBlock';
 import { FacultySignatureGrid } from './components/FacultySignatureGrid';
 import { FinancialApprovalSupplierTable } from './components/FinancialApprovalSupplierTable';
 import { FinancialApprovalSignatures } from './components/FinancialApprovalSignatures';
@@ -93,17 +92,6 @@ export const FinancialApprovalDocument: React.FC<
         />
 
         <FinancialApprovalSupplierTable items={data.supplierItems} />
-
-        <SignatureBlock
-          title="Student Head"
-          slotKey="student_signature"
-          fields={[
-            { label: 'Name', value: data.studentSignature.name },
-            { label: 'Roll No', value: data.studentSignature.rollNo },
-            { label: 'Branch', value: data.studentSignature.branch },
-            { label: 'Mobile No', value: data.studentSignature.mobileNo },
-          ]}
-        />
 
         <FacultySignatureGrid faculties={data.facultySignatures} />
 

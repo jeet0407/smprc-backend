@@ -29,22 +29,23 @@ export const FinancialApprovalSignatures = ({
             style={[styles.signatureSpace, { height: 100, marginBottom: 3 }]}
             wrap={false}
           >
+            <PdfSignatureAnchor slotKey="associate_dean_signature" />
+          </View>
+          <Text style={styles.approvalText}>Recommended / Not Recommended</Text>
+          <Text style={styles.approvalName}>Dr. Shweta N. Shah</Text>
+          <Text style={styles.approvalDesignation}>Associate Dean (SW)</Text>
+        </View>
+        <View style={styles.approvalBlock}>
+          <View
+            style={[styles.signatureSpace, { height: 100, marginBottom: 3 }]}
+            wrap={false}
+          >
             <PdfSignatureAnchor slotKey="dean_signature" />
           </View>
           <Text style={styles.approvalText}>Approved / Not Approved</Text>
           <Text style={styles.approvalName}>Dr. Sanjay R. Patel</Text>
           <Text style={styles.approvalDesignation}>
             Dean (Students Welfare)
-          </Text>
-        </View>
-        <View style={styles.approvalBlock}>
-          <View
-            style={[styles.signatureSpace, { height: 100, marginBottom: 3 }]}
-          />
-          <Text style={styles.approvalText}>Verified Bill Annexure</Text>
-          <Text style={styles.approvalName}>Enclosed</Text>
-          <Text style={styles.approvalDesignation}>
-            Supporting bills merged in PDF
           </Text>
         </View>
       </View>
