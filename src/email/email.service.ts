@@ -26,6 +26,15 @@ export type DocumentRejectionEmailData = {
   documentId: string;
 };
 
+export type FinancialDeadlineReminderEmailData = {
+  to: string;
+  studentName: string;
+  documentTitle: string;
+  daysLeft: number;
+  documentId?: string;
+  actionPath?: string;
+};
+
 @Injectable()
 export class EmailService {
   private readonly resend: Resend;
@@ -137,6 +146,40 @@ export class EmailService {
 
       if (error) {
         console.error('Email send error:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Email service error:', error);
+      return false;
+    }
+  }
+
+  async sendFinancialDeadlineReminderEmail(
+    data: FinancialDeadlineReminderEmailData,
+  ): Promise<boolean> {
+    const { to, studentName, documentTitle, daysLeft, documentId, actionPath } =
+      data;
+    const documentLink = documentId
+      ? `${this.frontendUrl}/dashboard/student/documents/${documentId}`
+      : `${this.frontendUrl}${actionPath || '/dashboard/student/financial'}`;
+
+    try {
+      const { error } = await this.resend.emails.send({
+        from: `SAMPARK <${this.from}>`,
+        to,
+        subject: `Financial Approval Deadline Reminder - ${documentTitle}`,
+        html: this.getFinancialDeadlineReminderTemplate(
+          studentName,
+          documentTitle,
+          daysLeft,
+          documentLink,
+        ),
+      });
+
+      if (error) {
+        console.error('Financial deadline reminder email error:', error);
         return false;
       }
 
@@ -428,6 +471,63 @@ export class EmailService {
       <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
         <p style="color: #9ca3af; font-size: 13px; margin: 0;">
           This is an automated message from SAMPARK.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          © ${new Date().getFullYear()} SAMPARK. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+
+  private getFinancialDeadlineReminderTemplate(
+    studentName: string,
+    documentTitle: string,
+    daysLeft: number,
+    documentLink: string,
+  ): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Financial Approval Reminder</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Financial Approval Reminder</h1>
+        <p style="color: #ffedd5; margin: 10px 0 0 0; font-size: 16px;">${daysLeft} day${daysLeft === 1 ? '' : 's'} left to submit</p>
+      </div>
+
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${studentName}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Your financial approval document is still pending submission. Please complete and submit it before the countdown expires.
+        </p>
+
+        <div style="background-color: #fff7ed; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
+          <p style="color: #9a3412; font-size: 13px; font-weight: 600; margin: 0 0 8px 0;">Pending Document</p>
+          <p style="color: #7c2d12; font-size: 14px; line-height: 1.6; margin: 0;">${documentTitle}</p>
+        </div>
+
+        <div style="text-align: center; margin: 35px 0;">
+          <a href="${documentLink}" style="display: inline-block; background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.35);">
+            Open Document
+          </a>
+        </div>
+      </div>
+
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          This is an automated reminder from SAMPARK.
         </p>
         <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
           © ${new Date().getFullYear()} SAMPARK. All rights reserved.

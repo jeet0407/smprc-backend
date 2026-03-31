@@ -3,7 +3,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { PDFDocument, PDFImage, rgb } from 'pdf-lib';
+import { PDFDocument, PDFImage, StandardFonts, rgb } from 'pdf-lib';
 
 export interface SignatureCoordinates {
   page: number; // 1-based page number
@@ -119,6 +119,60 @@ export class SignatureEmbeddingService {
 
       throw new InternalServerErrorException(
         `Failed to embed multiple signatures: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+    }
+  }
+
+  async embedTextAtCoordinates(
+    pdfBuffer: Uint8Array,
+    text: string,
+    coordinates: SignatureCoordinates,
+  ): Promise<Uint8Array> {
+    try {
+      const pdfDoc = await PDFDocument.load(pdfBuffer);
+      const pages = pdfDoc.getPages();
+      const page = pages[coordinates.page - 1];
+
+      if (!page) {
+        throw new NotFoundException(
+          `Page ${coordinates.page} not found in PDF`,
+        );
+      }
+
+      const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+      const sizeByHeight = Math.max(
+        10,
+        Math.min(18, coordinates.height * 0.28),
+      );
+      const widthAtSize = font.widthOfTextAtSize(text, sizeByHeight);
+      const fittedSize =
+        widthAtSize > coordinates.width - 8
+          ? Math.max(8, sizeByHeight * ((coordinates.width - 8) / widthAtSize))
+          : sizeByHeight;
+      const textWidth = font.widthOfTextAtSize(text, fittedSize);
+      const centeredX = coordinates.x + (coordinates.width - textWidth) / 2;
+      const centeredY = coordinates.y + (coordinates.height - fittedSize) / 2;
+
+      this.coverAnchorArea(page, coordinates);
+      page.drawText(text, {
+        x: centeredX,
+        y: centeredY,
+        size: fittedSize,
+        font,
+        color: rgb(0.85, 0.1, 0.1),
+      });
+
+      return await pdfDoc.save();
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof InternalServerErrorException
+      ) {
+        throw error;
+      }
+
+      throw new InternalServerErrorException(
+        `Failed to embed text: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }

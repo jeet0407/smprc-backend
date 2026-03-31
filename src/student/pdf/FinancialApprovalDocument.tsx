@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
-import React from 'react';
+import * as React from 'react';
 import { Document, Image, Page, Text, View } from '@react-pdf/renderer';
 import { styles } from './styles';
 import { TwoColumnTable } from './components/TwoColumnTable';
@@ -14,7 +13,10 @@ interface FinancialApprovalDocumentProps {
   data: FinancialApprovalDocumentData;
 }
 
-const getHeaderImagePath = () => {
+const formatCurrency = (amount: number): string =>
+  `Rs ${amount.toLocaleString('en-IN')}/-`;
+
+const getHeaderImagePath = (): string => {
   const distPath = path.join(__dirname, 'header.png');
   if (fs.existsSync(distPath)) {
     return distPath;
@@ -45,9 +47,11 @@ try {
   console.error('Error loading header image:', error);
 }
 
-export const FinancialApprovalDocument: React.FC<
-  FinancialApprovalDocumentProps
-> = ({ data }) => {
+export function FinancialApprovalDocument({
+  data,
+}: FinancialApprovalDocumentProps): React.ReactElement {
+  const currentYear = new Date().getFullYear();
+
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -75,13 +79,16 @@ export const FinancialApprovalDocument: React.FC<
             { label: 'Name of Item/Work', value: data.itemName },
             {
               label: 'Approval Note No & Date',
-              value: `${data.approvalNoteNumber} / ${data.approvalNoteDate}`,
+              value: `${data.clubName}/${currentYear} - ${data.approvalNoteNumber} - ${data.approvalNoteDate}`,
             },
             {
               label: 'Estimated Cost',
-              value: `Rs ${data.estimatedCost.toLocaleString('en-IN')}`,
+              value: ` ${formatCurrency(data.estimatedCost)}`,
             },
-            { label: 'Budget Head', value: data.budgetHead },
+            {
+              label: 'Budget Head',
+              value: `${data.clubName}, Code No. ${data.budgetHead}`,
+            },
             { label: 'Tender ID', value: data.tenderId },
             { label: 'Tender Ref No', value: data.tenderRefNo },
             {
@@ -101,4 +108,4 @@ export const FinancialApprovalDocument: React.FC<
       </Page>
     </Document>
   );
-};
+}

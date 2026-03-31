@@ -7,33 +7,67 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
+  Matches,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { SanitizeHtml } from '../../common/sanitize';
+
+const normalizeNumericInput = (value: unknown): unknown => {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  if (value.trim() === '-') {
+    return '-';
+  }
+
+  const normalized = value.replace(/-/g, '').trim();
+  if (!normalized) {
+    return value;
+  }
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : value;
+};
 
 export class FinancialSupplierItemDto {
   @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(35)
   supplierName: string;
 
+  @ValidateIf((_, value) => value === '-')
+  @IsString()
+  @Matches(/^-$/)
+  @ValidateIf((_, value) => value !== '-')
   @IsNumber()
+  @Transform(({ value }) => normalizeNumericInput(value))
   @Min(1)
-  quantity: number;
+  quantity: number | '-';
 
+  @ValidateIf((_, value) => value === '-')
+  @IsString()
+  @Matches(/^-$/)
+  @ValidateIf((_, value) => value !== '-')
   @IsNumber()
+  @Transform(({ value }) => normalizeNumericInput(value))
   @Min(0)
-  rateWithGst: number;
+  rateWithGst: number | '-';
 
   @IsNumber()
+  @Transform(({ value }) => normalizeNumericInput(value))
   @Min(0)
   totalAmount: number;
 
   @SanitizeHtml()
   @IsString()
   @IsOptional()
+  @MaxLength(35)
   remarks?: string;
 }
 
@@ -86,16 +120,19 @@ export class CreateFinancialDocumentDto {
   @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(30)
   tenderId: string;
 
   @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(30)
   tenderRefNo: string;
 
   @SanitizeHtml()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(30)
   modeOfProcurement: string;
 
   @IsArray()

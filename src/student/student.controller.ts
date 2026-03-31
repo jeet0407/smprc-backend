@@ -33,6 +33,7 @@ import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { PDF_ALLOWED_TYPES, PDF_MAX_SIZE } from '../s3/file.constants';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.STUDENT_HEAD)
@@ -73,6 +74,21 @@ export class StudentController {
 
     return dto;
   }
+
+  private static readonly financialBillsUploadOptions = {
+    limits: { fileSize: PDF_MAX_SIZE },
+    fileFilter: (
+      req: Request,
+      file: Express.Multer.File,
+      cb: (error: Error | null, acceptFile: boolean) => void,
+    ) => {
+      if (!PDF_ALLOWED_TYPES.includes(file.mimetype)) {
+        cb(new BadRequestException('Only PDF bills are allowed'), false);
+      } else {
+        cb(null, true);
+      }
+    },
+  };
 
   // Profile
   @Get('profile')
@@ -182,16 +198,7 @@ export class StudentController {
 
   @Post('financial/preview')
   @UseInterceptors(
-    FileInterceptor('billsPdf', {
-      limits: { fileSize: 10 * 1024 * 1024 },
-      fileFilter: (req, file, cb) => {
-        if (file.mimetype !== 'application/pdf') {
-          cb(new BadRequestException('Only PDF bills are allowed'), false);
-        } else {
-          cb(null, true);
-        }
-      },
-    }),
+    FileInterceptor('billsPdf', StudentController.financialBillsUploadOptions),
   )
   async previewFinancialDocument(
     @Req() req: Request,
@@ -231,16 +238,7 @@ export class StudentController {
 
   @Post('financial/documents')
   @UseInterceptors(
-    FileInterceptor('billsPdf', {
-      limits: { fileSize: 10 * 1024 * 1024 },
-      fileFilter: (req, file, cb) => {
-        if (file.mimetype !== 'application/pdf') {
-          cb(new BadRequestException('Only PDF bills are allowed'), false);
-        } else {
-          cb(null, true);
-        }
-      },
-    }),
+    FileInterceptor('billsPdf', StudentController.financialBillsUploadOptions),
   )
   async createFinancialDocument(
     @Req() req: Request,
@@ -280,16 +278,7 @@ export class StudentController {
 
   @Patch('financial/documents/:id')
   @UseInterceptors(
-    FileInterceptor('billsPdf', {
-      limits: { fileSize: 10 * 1024 * 1024 },
-      fileFilter: (req, file, cb) => {
-        if (file.mimetype !== 'application/pdf') {
-          cb(new BadRequestException('Only PDF bills are allowed'), false);
-        } else {
-          cb(null, true);
-        }
-      },
-    }),
+    FileInterceptor('billsPdf', StudentController.financialBillsUploadOptions),
   )
   async updateFinancialDraftDocument(
     @Req() req: Request,

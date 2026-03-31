@@ -127,7 +127,7 @@ export const EventDocument: React.FC<EventDocumentProps> = ({ data }) => {
           slotKey="student_signature"
           fields={[
             { label: 'Name', value: data.studentSignature.name },
-            { label: 'Roll No', value: data.studentSignature.rollNo },
+            { label: 'Admission No', value: data.studentSignature.rollNo },
             { label: 'Branch', value: data.studentSignature.branch },
             { label: 'Mobile No', value: data.studentSignature.mobileNo },
           ]}

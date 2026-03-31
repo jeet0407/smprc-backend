@@ -10,10 +10,13 @@ import {
   DocumentSubmissionService,
   ApprovalService,
   RejectionService,
+  FinancialDeadlineService,
+  FacultyLeaveWorkflowService,
 } from './services';
+import { EmailModule } from '../email/email.module';
 
 @Module({
-  imports: [AuditModule, S3Module],
+  imports: [AuditModule, S3Module, EmailModule],
   controllers: [StudentController],
   providers: [
     StudentService,
@@ -23,7 +26,14 @@ import {
     DocumentSubmissionService,
     ApprovalService,
     RejectionService,
+    FinancialDeadlineService,
+    FacultyLeaveWorkflowService,
   ],
-  exports: [StudentService, ApprovalService, RejectionService],
+  exports: [
+    StudentService,
+    ApprovalService,
+    RejectionService,
+    FacultyLeaveWorkflowService,
+  ],
 })
 export class StudentModule {}

@@ -1,12 +1,21 @@
 // src/prisma/prisma.service.ts
-import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { Prisma, PrismaClient } from '@prisma/client';
 
 @Injectable()
 export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  private readonly logger = new Logger(PrismaService.name);
+  private connectPromise: Promise<void> | null = null;
+  private hasConnected = false;
+
   constructor() {
     super({
       datasources: {
@@ -15,34 +24,89 @@ export class PrismaService
         },
       },
       log: ['warn', 'error'],
-      // Extended timeouts for Neon serverless
-      // Neon free tier auto-suspends and takes time to wake up
       errorFormat: 'pretty',
     });
   }
 
   async onModuleInit() {
-    // Add retry logic for initial connection
+    await this.ensureConnection();
+  }
+
+  async ensureConnection(forceReconnect = false) {
+    if (forceReconnect) {
+      this.hasConnected = false;
+      await this.safeDisconnect();
+    }
+
+    if (this.hasConnected) {
+      return;
+    }
+
+    if (!this.connectPromise) {
+      this.connectPromise = this.connectWithRetry().finally(() => {
+        this.connectPromise = null;
+      });
+    }
+
+    await this.connectPromise;
+  }
+
+  async onModuleDestroy() {
+    this.hasConnected = false;
+    await this.safeDisconnect();
+  }
+
+  private async connectWithRetry() {
     let retries = 3;
+
     while (retries > 0) {
       try {
         await this.$connect();
-        console.log('✅ Database connected successfully');
-        break;
+        this.hasConnected = true;
+        this.logger.log('Database connected successfully');
+        return;
       } catch (error) {
+        this.hasConnected = false;
         retries--;
-        console.error(
-          `❌ Database connection failed. Retries left: ${retries}`,
-          error instanceof Error ? error.message : error,
+
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `Database connection failed. Retries left: ${retries}. ${message}`,
         );
+
         if (retries === 0) throw error;
-        // Wait 2 seconds before retry
+
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
     }
   }
 
-  async onModuleDestroy() {
-    await this.$disconnect();
+  private async safeDisconnect() {
+    try {
+      await this.$disconnect();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Database disconnect warning: ${message}`);
+    }
+  }
+
+  private isRetryableConnectionError(error: unknown) {
+    if (
+      error instanceof Prisma.PrismaClientInitializationError ||
+      error instanceof Prisma.PrismaClientRustPanicError
+    ) {
+      return true;
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+
+    return [
+      'P1001',
+      'P1017',
+      'terminating connection due to administrator command',
+      "Can't reach database server",
+      'Server has closed the connection',
+      'Connection terminated unexpectedly',
+    ].some((pattern) => message.includes(pattern));
   }
 }

@@ -30,8 +30,8 @@ export interface OfficeUseData {
 
 export interface FinancialSupplierItem {
   supplierName: string;
-  quantity: number;
-  rateWithGst: number;
+  quantity: number | '-';
+  rateWithGst: number | '-';
   totalAmount: number;
   remarks?: string;
 }
@@ -75,6 +75,7 @@ export interface FinancialApprovalDocumentData {
   documentNumber: string;
   submissionDate: string;
   departmentName: string;
+  clubName: string;
   itemName: string;
   approvalNoteNumber: string;
   approvalNoteDate: string;

@@ -13,6 +13,7 @@ import {
   SignatureCoordinates,
 } from './signature-embedding.service';
 import { SlotGeneratorService } from './slot-generator.service';
+import { FacultyLeaveWorkflowService } from './faculty-leave-workflow.service';
 import {
   DocumentStatus,
   StepStatus,
@@ -31,6 +32,7 @@ export class ApprovalService {
     private readonly email: EmailService,
     private readonly signatureEmbedding: SignatureEmbeddingService,
     private readonly slotGenerator: SlotGeneratorService,
+    private readonly facultyLeaveWorkflow: FacultyLeaveWorkflowService,
   ) {}
 
   /**
@@ -86,6 +88,8 @@ export class ApprovalService {
         pdfUrl: true,
         title: true,
         clubId: true,
+        proposalId: true,
+        totalAmount: true,
         metadata: true,
         steps: {
           where: { stepOrder: { lte: 100 } }, // Get all steps
@@ -164,10 +168,10 @@ export class ApprovalService {
     if (!document.pdfUrl) {
       throw new BadRequestException('Document PDF is missing');
     }
-    const pdfBuffer = await this.downloadPdfFromS3(document.pdfUrl);
-
-    // 8. Download signature
-    const signatureBuffer = await this.downloadSignature(user.signatureUrl);
+    const [pdfBuffer, signatureBuffer] = await Promise.all([
+      this.downloadPdfFromS3(document.pdfUrl),
+      this.downloadSignature(user.signatureUrl),
+    ]);
 
     // 9. Prepare signature coordinates from slot
     const signatureCoords: SignatureCoordinates = {
@@ -230,8 +234,25 @@ export class ApprovalService {
         await this.deductBudget(tx, document);
       }
 
+      let financialBudgetAdjustment: {
+        estimatedAmount: number;
+        actualAmount: number;
+        adjustmentAmount: number;
+      } | null = null;
+
+      if (
+        document.type === DocumentType.FINANCIAL &&
+        isLastStep &&
+        currentStep.assignedRole === UserRole.DEAN_SW
+      ) {
+        financialBudgetAdjustment = await this.reconcileFinancialBudget(
+          tx,
+          document,
+        );
+      }
+
       // Update document
-      return tx.document.update({
+      const updated = await tx.document.update({
         where: { id: documentId },
         data: {
           status: newStatus,
@@ -246,6 +267,11 @@ export class ApprovalService {
           title: true,
         },
       });
+
+      return {
+        ...updated,
+        financialBudgetAdjustment,
+      };
     });
 
     // 12. Delete old PDF from S3 (after successful transaction)
@@ -320,69 +346,51 @@ export class ApprovalService {
       });
     }
 
-    // 14. Notify next faculty via email if the next step is assigned to a faculty (non-blocking)
-    if (!isLastStep) {
-      const nextStepData = document.steps.find((s) => s.stepOrder === nextStep);
-      if (
-        nextStepData &&
-        nextStepData.assignedRole === UserRole.FACULTY &&
-        nextStepData.assignedUserId
-      ) {
-        this.notifyNextFaculty(
-          documentId,
-          nextStepData.assignedUserId,
-          updatedDocument.title,
-        ).catch((err) =>
-          console.error('Failed to send faculty notification email:', err),
-        );
-      }
+    if (
+      document.type === DocumentType.FINANCIAL &&
+      isLastStep &&
+      currentStep.assignedRole === UserRole.DEAN_SW &&
+      updatedDocument.financialBudgetAdjustment &&
+      updatedDocument.financialBudgetAdjustment.adjustmentAmount !== 0
+    ) {
+      const { estimatedAmount, actualAmount, adjustmentAmount } =
+        updatedDocument.financialBudgetAdjustment;
+      await this.audit.log({
+        userId,
+        action:
+          adjustmentAmount > 0
+            ? AuditAction.BUDGET_DEDUCTED
+            : AuditAction.BUDGET_UNLOCKED,
+        documentId,
+        meta: {
+          clubId: document.clubId,
+          title: document.title,
+          reason: 'Financial approval actual spend reconciliation',
+          estimatedAmount,
+          actualAmount,
+          adjustmentAmount,
+          adjustedField: 'allocatedSpent',
+        },
+      });
     }
 
+    const leaveAdjustedDocument =
+      await this.facultyLeaveWorkflow.processCurrentStepIfFacultyOnLeave(
+        documentId,
+      );
+
     return {
-      message: isLastStep
-        ? 'Document approved successfully. Workflow complete!'
-        : 'Document approved. Moved to next step.',
+      message:
+        leaveAdjustedDocument.status === DocumentStatus.APPROVED
+          ? 'Document approved successfully. Workflow complete!'
+          : 'Document approved. Moved to next step.',
       document: {
-        id: updatedDocument.id,
-        status: updatedDocument.status,
-        currentStep: updatedDocument.currentStep,
-        isComplete: isLastStep,
+        id: leaveAdjustedDocument.documentId,
+        status: leaveAdjustedDocument.status,
+        currentStep: leaveAdjustedDocument.currentStep,
+        isComplete: leaveAdjustedDocument.status === DocumentStatus.APPROVED,
       },
     };
-  }
-
-  /**
-   * Notify the next faculty member in the workflow via email
-   */
-  private async notifyNextFaculty(
-    documentId: string,
-    facultyId: string,
-    documentTitle: string,
-  ): Promise<void> {
-    const [faculty, document] = await Promise.all([
-      this.prisma.user.findUnique({
-        where: { id: facultyId },
-        select: { email: true, name: true },
-      }),
-      this.prisma.document.findUnique({
-        where: { id: documentId },
-        select: {
-          club: { select: { name: true } },
-          createdBy: { select: { name: true } },
-        },
-      }),
-    ]);
-
-    if (!faculty?.email) return;
-
-    await this.email.sendNewDocumentNotification({
-      to: faculty.email,
-      facultyName: faculty.name || 'Faculty',
-      documentTitle,
-      clubName: document?.club?.name || 'Unknown Club',
-      submittedBy: document?.createdBy?.name || 'Unknown',
-      documentId,
-    });
   }
 
   /**
@@ -459,6 +467,87 @@ export class ApprovalService {
         lockedAllocated: { decrement: proposedFromAllocated },
       },
     });
+  }
+
+  /**
+   * Reconcile club budget after final financial approval.
+   * Proposal approval already booked the estimated spend into allocatedSpent.
+   * Financial approval reconciles allocatedSpent by the difference.
+   */
+  private async reconcileFinancialBudget(
+    tx: Prisma.TransactionClient,
+    document: {
+      clubId: string;
+      proposalId: string | null;
+      totalAmount: Prisma.Decimal | null;
+    },
+  ): Promise<{
+    estimatedAmount: number;
+    actualAmount: number;
+    adjustmentAmount: number;
+  } | null> {
+    if (!document.proposalId || document.totalAmount === null) {
+      return null;
+    }
+
+    const [proposal, club] = await Promise.all([
+      tx.document.findUnique({
+        where: { id: document.proposalId },
+        select: {
+          metadata: true,
+        },
+      }),
+      tx.club.findUnique({
+        where: { id: document.clubId },
+        select: {
+          allocatedBudget: true,
+          allocatedSpent: true,
+        },
+      }),
+    ]);
+
+    if (!proposal || !club) {
+      throw new NotFoundException('Linked proposal or club not found');
+    }
+
+    const meta = (proposal.metadata as Record<string, unknown>) || {};
+    const officeUse = (meta.officeUse as Record<string, unknown>) || {};
+    const estimatedAmount =
+      Number(officeUse.proposedFromSponsor ?? 0) +
+      Number(officeUse.proposedFromAllocated ?? 0);
+    const actualAmount = Number(document.totalAmount);
+    const adjustmentAmount = actualAmount - estimatedAmount;
+
+    if (adjustmentAmount === 0) {
+      return { estimatedAmount, actualAmount, adjustmentAmount };
+    }
+
+    if (adjustmentAmount > 0) {
+      const availableAllocated =
+        Number(club.allocatedBudget) - Number(club.allocatedSpent);
+
+      if (adjustmentAmount > availableAllocated) {
+        throw new BadRequestException(
+          `Insufficient allocated budget for financial adjustment. Available: Rs ${availableAllocated.toLocaleString('en-IN')}, Required: Rs ${adjustmentAmount.toLocaleString('en-IN')}`,
+        );
+      }
+
+      await tx.club.update({
+        where: { id: document.clubId },
+        data: {
+          allocatedSpent: { increment: adjustmentAmount },
+        },
+      });
+    } else {
+      await tx.club.update({
+        where: { id: document.clubId },
+        data: {
+          allocatedSpent: { decrement: Math.abs(adjustmentAmount) },
+        },
+      });
+    }
+
+    return { estimatedAmount, actualAmount, adjustmentAmount };
   }
 
   /**

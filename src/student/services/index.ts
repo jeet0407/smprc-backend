@@ -5,3 +5,5 @@ export * from './slot-generator.service';
 export * from './document-submission.service';
 export * from './approval.service';
 export * from './rejection.service';
+export * from './financial-deadline.service';
+export * from './faculty-leave-workflow.service';

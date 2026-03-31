@@ -9,6 +9,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import sharp from 'sharp';
 import { Readable } from 'stream';
+import { PDFDocument } from 'pdf-lib';
 
 import {
   SIGNATURE_ALLOWED_TYPES,
@@ -103,7 +104,9 @@ export class S3Service {
   // ==============================
   async uploadDocument(file: Express.Multer.File): Promise<string> {
     validateFileType(file.mimetype, PDF_ALLOWED_TYPES);
-    validateFileSize(file.size, PDF_MAX_SIZE);
+
+    const optimizedPdfBuffer = await this.optimizePdfBuffer(file.buffer);
+    validateFileSize(optimizedPdfBuffer.length, PDF_MAX_SIZE);
 
     const key = `documents/${randomUUID()}.pdf`;
 
@@ -111,7 +114,7 @@ export class S3Service {
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        Body: file.buffer,
+        Body: optimizedPdfBuffer,
         ContentType: 'application/pdf',
       }),
     );
@@ -212,6 +215,29 @@ export class S3Service {
         throw new BadRequestException('File not found in storage');
       }
       throw error;
+    }
+  }
+
+  private async optimizePdfBuffer(pdfBuffer: Buffer): Promise<Buffer> {
+    try {
+      const pdfDoc = await PDFDocument.load(pdfBuffer, {
+        updateMetadata: false,
+      });
+
+      const optimizedBytes = await pdfDoc.save({
+        useObjectStreams: true,
+        addDefaultPage: false,
+        objectsPerTick: 100,
+      });
+
+      const optimizedBuffer = Buffer.from(optimizedBytes);
+
+      return optimizedBuffer.length < pdfBuffer.length
+        ? optimizedBuffer
+        : pdfBuffer;
+    } catch (error: unknown) {
+      console.warn('PDF optimization skipped, using original buffer:', error);
+      return pdfBuffer;
     }
   }
 }

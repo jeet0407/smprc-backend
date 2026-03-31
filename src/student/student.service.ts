@@ -31,8 +31,11 @@ import {
   type SignatureCoordinates,
 } from './services/signature-embedding.service';
 import { SlotGeneratorService } from './services/slot-generator.service';
+import { FinancialDeadlineService } from './services/financial-deadline.service';
 import { Readable } from 'stream';
 import { PDFDocument } from 'pdf-lib';
+import { PDF_ALLOWED_TYPES, PDF_MAX_SIZE } from '../s3/file.constants';
+import { validateFileSize, validateFileType } from '../s3/file.validator';
 
 @Injectable()
 export class StudentService {
@@ -45,6 +48,7 @@ export class StudentService {
     private anchorLocator: PdfAnchorLocatorService,
     private signatureEmbedding: SignatureEmbeddingService,
     private slotGenerator: SlotGeneratorService,
+    private financialDeadline: FinancialDeadlineService,
   ) {}
 
   // =========================
@@ -84,7 +88,14 @@ export class StudentService {
   async getClubDetails(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true },
+      select: {
+        clubId: true,
+        club: {
+          select: {
+            isActive: true,
+          },
+        },
+      },
     });
 
     if (!user || !user.clubId) {
@@ -130,7 +141,14 @@ export class StudentService {
   async getDashboardStats(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true },
+      select: {
+        clubId: true,
+        club: {
+          select: {
+            isActive: true,
+          },
+        },
+      },
     });
 
     if (!user) {
@@ -319,6 +337,10 @@ export class StudentService {
 
     return {
       ...document,
+      deadline:
+        document.type === DocumentType.FINANCIAL
+          ? this.financialDeadline.getDeadlineSnapshot(document)
+          : null,
       pdfUrl,
     };
   }
@@ -422,9 +444,18 @@ export class StudentService {
   }
 
   async getEligibleFinancialProposals(userId: string) {
+    await this.financialDeadline.processPendingFinancialDeadlines();
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { clubId: true },
+      select: {
+        clubId: true,
+        club: {
+          select: {
+            isActive: true,
+          },
+        },
+      },
     });
 
     if (!user?.clubId) {
@@ -447,23 +478,23 @@ export class StudentService {
         eventDate: true,
         metadata: true,
         financialDocs: {
-          where: {
-            status: {
-              in: [
-                DocumentStatus.PREVIEW,
-                DocumentStatus.DRAFT,
-                DocumentStatus.IN_PROGRESS,
-                DocumentStatus.APPROVED,
-              ],
-            },
-          },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
           select: {
             id: true,
             type: true,
             status: true,
             title: true,
             createdAt: true,
+            updatedAt: true,
+            deadlineAt: true,
+            extendedDeadlineAt: true,
+            isDeadlineExtended: true,
+            submittedAt: true,
+            club: {
+              select: {
+                isActive: true,
+              },
+            },
           },
         },
       },
@@ -483,7 +514,33 @@ export class StudentService {
           typeof metadata.scheduleDateRaw === 'string'
             ? metadata.scheduleDateRaw
             : null;
+        const facultySignaturesRaw = metadata.facultySignatures;
+        const facultySignatures = Array.isArray(facultySignaturesRaw)
+          ? facultySignaturesRaw.filter(
+              (
+                signature,
+              ): signature is {
+                facultyId: string;
+                designation: string;
+                mobileNumber: string;
+              } =>
+                !!signature &&
+                typeof signature === 'object' &&
+                !Array.isArray(signature) &&
+                typeof (signature as Record<string, unknown>).facultyId ===
+                  'string' &&
+                typeof (signature as Record<string, unknown>).designation ===
+                  'string' &&
+                typeof (signature as Record<string, unknown>).mobileNumber ===
+                  'string',
+            )
+          : [];
         const existingFinancial = proposal.financialDocs[0] || null;
+        const deadline = existingFinancial
+          ? this.financialDeadline.getDeadlineSnapshot(existingFinancial)
+          : this.financialDeadline.getProposalDeadlineSnapshot(
+              proposal.eventDate ?? this.parseScheduleDateRaw(scheduleDateRaw),
+            );
         const estimatedCost =
           Number(officeUse.proposedFromSponsor ?? 0) +
           Number(officeUse.proposedFromAllocated ?? 0);
@@ -499,8 +556,30 @@ export class StudentService {
           eventTitle:
             this.getStringValue(metadata.eventTitle) || proposal.title,
           estimatedCost,
-          existingFinancial,
-          canCreateFinancial: !existingFinancial,
+          facultySignatures,
+          needsDirectorSignature: metadata.needsDirectorSignature === true,
+          deadline,
+          clubIsActive: user.club?.isActive ?? true,
+          existingFinancial: existingFinancial
+            ? {
+                id: existingFinancial.id,
+                status: existingFinancial.status,
+                title: existingFinancial.title,
+                createdAt: existingFinancial.createdAt,
+                updatedAt: existingFinancial.updatedAt,
+                deadline,
+                clubIsActive: existingFinancial.club.isActive,
+              }
+            : null,
+          canCreateFinancial:
+            !existingFinancial &&
+            !deadline.isExpired &&
+            (user.club?.isActive ?? true),
+          canRetryFinancial:
+            existingFinancial?.status === DocumentStatus.REJECTED &&
+            !!deadline &&
+            !deadline.isExpired &&
+            existingFinancial.club.isActive,
         };
       });
   }
@@ -604,7 +683,7 @@ export class StudentService {
       facultySignatures,
       needsDirectorSignature:
         needsDirectorSignatureOverride ??
-        (proposalMetadata.needsDirectorSignature === true),
+        proposalMetadata.needsDirectorSignature === true,
     };
   }
 
@@ -613,9 +692,14 @@ export class StudentService {
       throw new BadRequestException('Merged bills PDF is required');
     }
 
-    if (file.mimetype !== 'application/pdf') {
-      throw new BadRequestException('Bills file must be a PDF');
+    if (!isSafeFilename(file.originalname)) {
+      throw new BadRequestException(
+        'Bills file name contains invalid characters',
+      );
     }
+
+    validateFileType(file.mimetype, PDF_ALLOWED_TYPES);
+    validateFileSize(file.size, PDF_MAX_SIZE);
 
     return file;
   }
@@ -706,7 +790,12 @@ export class StudentService {
     }>;
     needsDirectorSignature: boolean;
   }> {
-    const currentFinancialDocumentId = existingDocumentId ?? dto.documentId;
+    const dtoRecord = dto as unknown as Record<string, unknown>;
+    const dtoDocumentId =
+      typeof dtoRecord.documentId === 'string'
+        ? dtoRecord.documentId
+        : undefined;
+    const currentFinancialDocumentId = existingDocumentId ?? dtoDocumentId;
     const user = await this.getStudentUserWithClub(userId);
     const proposal = await this.prisma.document.findFirst({
       where: {
@@ -793,12 +882,27 @@ export class StudentService {
     const estimatedCost =
       Number(proposalOfficeUse.proposedFromSponsor ?? 0) +
       Number(proposalOfficeUse.proposedFromAllocated ?? 0);
+    const financialLimit =
+      Number(user.club.allocatedBudget) +
+      Number(user.club.sponsorBudget) +
+      estimatedCost;
+    const grandTotal = supplierItems.reduce(
+      (sum, item) => sum + item.totalAmount,
+      0,
+    );
+
+    if (grandTotal > financialLimit) {
+      throw new BadRequestException(
+        `Supplier total amount cannot exceed Rs ${financialLimit.toLocaleString('en-IN')}`,
+      );
+    }
 
     return {
       pdfData: {
         documentNumber: this.getStringValue(proposalMetadata.documentNumber),
         submissionDate: this.normalizeDateDisplay(new Date()),
         departmentName: 'Student Council',
+        clubName: user.club.name,
         itemName:
           this.getStringValue(proposalMetadata.eventTitle) || proposal.title,
         approvalNoteNumber: this.getStringValue(
@@ -1142,6 +1246,15 @@ export class StudentService {
       needsDirectorSignature,
     } = await this.prepareFinancialPdfData(userId, dto);
 
+    const proposalDeadline = this.financialDeadline.getProposalDeadlineSnapshot(
+      proposal.eventDate,
+    );
+    if (proposalDeadline.isExpired) {
+      throw new BadRequestException(
+        'The 30 day financial approval window from the event date has expired.',
+      );
+    }
+
     const rawPdfBuffer = await generateFinancialApprovalPDF(pdfData);
     const mergedPdfBuffer = await this.mergePdfBuffers(
       rawPdfBuffer,
@@ -1215,6 +1328,11 @@ export class StudentService {
         title: document.title,
       },
     });
+
+    await this.financialDeadline.initializeFinancialDeadline(
+      document.id,
+      proposal.eventDate,
+    );
 
     return {
       message: 'Financial document created successfully',
@@ -1379,6 +1497,10 @@ export class StudentService {
         createdById: true,
         pdfUrl: true,
         proposalId: true,
+        deadlineAt: true,
+        extendedDeadlineAt: true,
+        isDeadlineExtended: true,
+        submittedAt: true,
       },
     });
 
@@ -1396,9 +1518,22 @@ export class StudentService {
       throw new BadRequestException('Document is not a financial document');
     }
 
-    if (existingDocument.status !== DocumentStatus.DRAFT) {
+    if (
+      existingDocument.status !== DocumentStatus.DRAFT &&
+      existingDocument.status !== DocumentStatus.REJECTED
+    ) {
       throw new BadRequestException(
-        'Only financial draft documents can be updated',
+        'Only financial draft or rejected documents can be updated',
+      );
+    }
+
+    await this.financialDeadline.processPendingFinancialDeadlines();
+
+    const deadline =
+      this.financialDeadline.getDeadlineSnapshot(existingDocument);
+    if (deadline.isExpired) {
+      throw new BadRequestException(
+        'Financial approval deadline has expired. This document can no longer be edited.',
       );
     }
 
@@ -1446,6 +1581,10 @@ export class StudentService {
         where: { documentId },
       });
 
+      await tx.documentSlot.deleteMany({
+        where: { documentId },
+      });
+
       await tx.documentFlowStep.createMany({
         data: workflowSteps.map((step) => {
           const assignedUserId =
@@ -1467,6 +1606,8 @@ export class StudentService {
         where: { id: documentId },
         data: {
           title: `${pdfData.itemName} Financial Approval`,
+          status: DocumentStatus.DRAFT,
+          currentStep: 0,
           pdfUrl: newPdfKey,
           eventDate: proposal.eventDate,
           totalAmount: supplierItems.reduce(
@@ -1482,6 +1623,7 @@ export class StudentService {
             needsDirectorSignature,
             billsPdfFileName: billsFile.originalname,
           }),
+          submittedAt: null,
           updatedAt: new Date(),
         },
       });

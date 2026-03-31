@@ -10,6 +10,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuditAction, StepStatus, UserRole } from '@prisma/client';
 import { Readable } from 'stream';
 import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
+import { UpdateFacultyLeaveDto } from './dto/update-faculty-leave.dto';
 
 @Injectable()
 export class FacultyService {
@@ -19,9 +20,6 @@ export class FacultyService {
     private audit: AuditService,
   ) {}
 
-  // =========================
-  // Profile
-  // =========================
   async getProfile(facultyId: string) {
     const faculty = await this.prisma.user.findUnique({
       where: { id: facultyId },
@@ -42,9 +40,84 @@ export class FacultyService {
     return faculty;
   }
 
-  // =========================
-  // Pending documents
-  // =========================
+  async getLeaveStatus(facultyId: string) {
+    const faculty = await this.ensureFacultyExists(facultyId);
+
+    return {
+      isOnLeave: faculty.isOnLeave,
+    };
+  }
+
+  async updateLeaveStatus(facultyId: string, dto: UpdateFacultyLeaveDto) {
+    const faculty = await this.ensureFacultyExists(facultyId);
+
+    if (dto.isOnLeave) {
+      const pendingSteps = await this.prisma.documentFlowStep.findMany({
+        where: {
+          assignedRole: UserRole.FACULTY,
+          assignedUserId: facultyId,
+          status: StepStatus.PENDING,
+          document: {
+            status: 'IN_PROGRESS',
+          },
+        },
+        select: {
+          stepOrder: true,
+          document: {
+            select: {
+              currentStep: true,
+            },
+          },
+        },
+      });
+
+      const hasCurrentPendingDocuments = pendingSteps.some(
+        (step) => step.stepOrder === step.document.currentStep,
+      );
+
+      if (hasCurrentPendingDocuments) {
+        throw new BadRequestException(
+          'Please approve or reject your pending documents before going on leave.',
+        );
+      }
+    }
+
+    const leave = await this.prisma.user.update({
+      where: { id: facultyId },
+      data: {
+        isOnLeave: dto.isOnLeave,
+      },
+      select: {
+        id: true,
+        isOnLeave: true,
+      },
+    });
+
+    void this.audit
+      .log({
+        userId: facultyId,
+        action: dto.isOnLeave
+          ? AuditAction.FACULTY_LEAVE_SET
+          : AuditAction.FACULTY_LEAVE_CLEARED,
+        meta: {
+          facultyId: faculty.id,
+          facultyName: faculty.name,
+          facultyEmail: faculty.email,
+          leaveStatus: leave.isOnLeave ? 'ON_LEAVE' : 'AVAILABLE',
+        },
+      })
+      .catch((error: unknown) => {
+        console.error('Faculty leave audit failed:', error);
+      });
+
+    return {
+      message: leave.isOnLeave
+        ? 'Leave status updated successfully'
+        : 'Leave cleared successfully',
+      isOnLeave: leave.isOnLeave,
+    };
+  }
+
   async getPendingDocuments(facultyId: string) {
     const steps = await this.prisma.documentFlowStep.findMany({
       where: {
@@ -86,7 +159,6 @@ export class FacultyService {
       },
     });
 
-    // only current step
     const filtered = steps.filter(
       (step) => step.stepOrder === step.document.currentStep,
     );
@@ -98,9 +170,6 @@ export class FacultyService {
     }));
   }
 
-  // =========================
-  // History
-  // =========================
   async getDocumentHistory(facultyId: string) {
     const history = await this.prisma.documentFlowStep.findMany({
       where: {
@@ -146,12 +215,7 @@ export class FacultyService {
     }));
   }
 
-  // =========================
-  // Dashboard stats
-  // =========================
   async getDashboardStats(facultyId: string) {
-    // For pending, we must only count steps where stepOrder === document.currentStep
-    // (same filter as getPendingDocuments) so each faculty sees their *actual* pending count
     const pendingSteps = await this.prisma.documentFlowStep.findMany({
       where: {
         assignedRole: UserRole.FACULTY,
@@ -194,26 +258,19 @@ export class FacultyService {
     };
   }
 
-  // =========================
-  // Signature upload
-  // =========================
   async uploadSignature(facultyId: string, file: Express.Multer.File) {
-    // Validate file is a real image (magic bytes check)
     if (!isValidImageBuffer(file.buffer, file.mimetype)) {
       throw new BadRequestException(
         'Invalid image file. The file content does not match a valid image format.',
       );
     }
 
-    // Validate filename is safe
     if (!isSafeFilename(file.originalname)) {
       throw new BadRequestException('Filename contains invalid characters.');
     }
 
-    // Upload to S3 and get the key
     const s3Key = await this.s3.uploadSignature(file);
 
-    // Delete old signature if exists
     const oldUser = await this.prisma.user.findUnique({
       where: { id: facultyId },
       select: { signatureUrl: true },
@@ -221,7 +278,7 @@ export class FacultyService {
 
     if (oldUser?.signatureUrl) {
       await this.s3.deleteFile(oldUser.signatureUrl).catch(() => {
-        // Ignore errors if file doesn't exist
+        return undefined;
       });
     }
 
@@ -237,7 +294,6 @@ export class FacultyService {
       },
     });
 
-    // Audit log (fire and forget)
     this.audit
       .log({
         userId: facultyId,
@@ -274,9 +330,6 @@ export class FacultyService {
     };
   }
 
-  // =========================
-  // Document details (for review)
-  // =========================
   async getDocumentDetails(facultyId: string, documentId: string) {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -314,7 +367,6 @@ export class FacultyService {
       throw new NotFoundException('Document not found');
     }
 
-    // Verify this faculty is assigned to at least one step in this document
     const isAssigned = document.steps.some(
       (s) =>
         s.assignedUserId === facultyId || s.assignedRole === UserRole.FACULTY,
@@ -324,10 +376,8 @@ export class FacultyService {
       throw new ForbiddenException('You do not have access to this document');
     }
 
-    // Get the step assigned to this faculty
     const myStep = document.steps.find((s) => s.assignedUserId === facultyId);
 
-    // Convert S3 key to signed URL
     let pdfUrl: string | null = null;
     if (document.pdfUrl) {
       try {
@@ -356,9 +406,6 @@ export class FacultyService {
     };
   }
 
-  // =========================
-  // Stream document PDF (for review)
-  // =========================
   async streamDocumentPdf(
     facultyId: string,
     documentId: string,
@@ -380,7 +427,6 @@ export class FacultyService {
       throw new NotFoundException('Document not found');
     }
 
-    // Verify this faculty is assigned to at least one step
     const isAssigned = document.steps.some(
       (s) =>
         s.assignedUserId === facultyId || s.assignedRole === UserRole.FACULTY,
@@ -394,7 +440,31 @@ export class FacultyService {
       throw new NotFoundException('PDF not available for this document');
     }
 
-    const stream = await this.s3.getFileStream(document.pdfUrl);
-    return stream;
+    return this.s3.getFileStream(document.pdfUrl);
+  }
+
+  private async ensureFacultyExists(facultyId: string): Promise<{
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    isOnLeave: boolean;
+  }> {
+    const faculty = await this.prisma.user.findUnique({
+      where: { id: facultyId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isOnLeave: true,
+      },
+    });
+
+    if (!faculty || faculty.role !== UserRole.FACULTY) {
+      throw new NotFoundException('Faculty not found');
+    }
+
+    return faculty;
   }
 }

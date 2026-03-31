@@ -11,6 +11,8 @@ import { EmailService } from '../../email/email.service';
 import { SignatureEmbeddingService } from './signature-embedding.service';
 import { SlotGeneratorService } from './slot-generator.service';
 import { PdfAnchorLocatorService } from './pdf-anchor-locator.service';
+import { FinancialDeadlineService } from './financial-deadline.service';
+import { FacultyLeaveWorkflowService } from './faculty-leave-workflow.service';
 import {
   DocumentStatus,
   UserRole,
@@ -34,6 +36,8 @@ export class DocumentSubmissionService {
     private readonly signatureEmbedding: SignatureEmbeddingService,
     private readonly slotGenerator: SlotGeneratorService,
     private readonly anchorLocator: PdfAnchorLocatorService,
+    private readonly financialDeadline: FinancialDeadlineService,
+    private readonly facultyLeaveWorkflow: FacultyLeaveWorkflowService,
   ) {}
 
   /**
@@ -54,6 +58,8 @@ export class DocumentSubmissionService {
       currentStep: number;
     };
   }> {
+    await this.financialDeadline.processPendingFinancialDeadlines();
+
     // 1. Validate document and user
     const document = await this.validateDocumentForSubmission(
       userId,
@@ -121,14 +127,10 @@ export class DocumentSubmissionService {
       };
     });
 
-    // Student signature is already embedded in the draft PDF.
-    // DO NOT re-embed — use the existing PDF buffer directly.
-
-    // 10. Upload PDF to S3 with _signed suffix (preserves existing student signature)
-    const newPdfKey = await this.uploadPdfToS3(
-      pdfBuffer,
-      `${document.id}_signed.pdf`,
-    );
+    // Student signature is already embedded in the saved draft PDF.
+    // There is no content change at submission time, so keep the existing PDF key
+    // and avoid a redundant S3 upload/download cycle here.
+    const currentPdfKey = document.pdfUrl;
 
     // 11. Update database (TRANSACTION - no S3 or audit inside)
     const updatedDocument = await this.prisma.$transaction(
@@ -148,7 +150,7 @@ export class DocumentSubmissionService {
           data: workflowSteps.map((step) => {
             const assignedUserId =
               step.assignedRole === UserRole.FACULTY
-                ? data.selectedFacultyIds[facultyIndex++] ?? null
+                ? (data.selectedFacultyIds[facultyIndex++] ?? null)
                 : null;
 
             return {
@@ -181,7 +183,9 @@ export class DocumentSubmissionService {
           data: {
             status: DocumentStatus.IN_PROGRESS,
             currentStep: 1,
-            pdfUrl: newPdfKey,
+            pdfUrl: currentPdfKey,
+            submittedAt:
+              document.type === DocumentType.FINANCIAL ? new Date() : undefined,
             updatedAt: new Date(),
           },
           select: {
@@ -194,16 +198,6 @@ export class DocumentSubmissionService {
       },
       { timeout: 15000 },
     );
-
-    // 11. Delete old PDF from S3 (after successful DB transaction)
-    if (document.pdfUrl !== newPdfKey) {
-      try {
-        await this.s3.deleteFile(document.pdfUrl);
-      } catch (error) {
-        console.error('Failed to delete old PDF:', error);
-        // Non-critical error, continue
-      }
-    }
 
     // 12. Create audit log (OUTSIDE transaction)
     await this.audit.log({
@@ -221,62 +215,19 @@ export class DocumentSubmissionService {
       },
     });
 
-    // 13. Notify the first faculty via email (non-blocking)
-    this.notifyFirstFaculty(
-      data.documentId,
-      data.selectedFacultyIds[0],
-      updatedDocument.title,
-      userId,
-    ).catch((err) =>
-      console.error('Failed to send faculty notification email:', err),
-    );
+    const leaveAdjustedDocument =
+      await this.facultyLeaveWorkflow.processCurrentStepIfFacultyOnLeave(
+        data.documentId,
+      );
 
     return {
       message: 'Document submitted successfully for approval workflow',
       document: {
-        id: updatedDocument.id,
-        status: updatedDocument.status,
-        currentStep: updatedDocument.currentStep,
+        id: leaveAdjustedDocument.documentId,
+        status: leaveAdjustedDocument.status,
+        currentStep: leaveAdjustedDocument.currentStep,
       },
     };
-  }
-
-  /**
-   * Notify the first faculty member in the workflow via email
-   */
-  private async notifyFirstFaculty(
-    documentId: string,
-    facultyId: string,
-    documentTitle: string,
-    submitterId: string,
-  ): Promise<void> {
-    const [faculty, submitter, document] = await Promise.all([
-      this.prisma.user.findUnique({
-        where: { id: facultyId },
-        select: { email: true, name: true },
-      }),
-      this.prisma.user.findUnique({
-        where: { id: submitterId },
-        select: { name: true },
-      }),
-      this.prisma.document.findUnique({
-        where: { id: documentId },
-        select: {
-          club: { select: { name: true } },
-        },
-      }),
-    ]);
-
-    if (!faculty?.email) return;
-
-    await this.email.sendNewDocumentNotification({
-      to: faculty.email,
-      facultyName: faculty.name || 'Faculty',
-      documentTitle,
-      clubName: document?.club?.name || 'Unknown Club',
-      submittedBy: submitter?.name || 'Unknown',
-      documentId,
-    });
   }
 
   /**
@@ -292,6 +243,10 @@ export class DocumentSubmissionService {
     createdById: string;
     pdfUrl: string;
     metadata: any;
+    deadlineAt: Date | null;
+    extendedDeadlineAt: Date | null;
+    isDeadlineExtended: boolean;
+    submittedAt: Date | null;
   }> {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -302,6 +257,10 @@ export class DocumentSubmissionService {
         createdById: true,
         pdfUrl: true,
         metadata: true,
+        deadlineAt: true,
+        extendedDeadlineAt: true,
+        isDeadlineExtended: true,
+        submittedAt: true,
       },
     });
 
@@ -338,6 +297,15 @@ export class DocumentSubmissionService {
             'Event date must be at least 15 days from today. Please edit the document and update the date.',
           );
         }
+      }
+    }
+
+    if (document.type === DocumentType.FINANCIAL) {
+      const deadline = this.financialDeadline.getDeadlineSnapshot(document);
+      if (deadline.isExpired) {
+        throw new BadRequestException(
+          'Financial approval deadline has expired. The club has been or will be deactivated.',
+        );
       }
     }
 
@@ -390,35 +358,6 @@ export class DocumentSubmissionService {
     } catch (error) {
       throw new BadRequestException(
         `Failed to download signature: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      );
-    }
-  }
-
-  /**
-   * Upload PDF to S3
-   */
-  private async uploadPdfToS3(
-    pdfBuffer: Uint8Array,
-    filename: string,
-  ): Promise<string> {
-    try {
-      const multerFile: Express.Multer.File = {
-        buffer: Buffer.from(pdfBuffer),
-        mimetype: 'application/pdf',
-        originalname: filename,
-        size: pdfBuffer.length,
-        fieldname: 'document',
-        encoding: '7bit',
-        stream: null as never,
-        destination: '',
-        filename,
-        path: '',
-      };
-
-      return await this.s3.uploadDocument(multerFile);
-    } catch (error) {
-      throw new BadRequestException(
-        `Failed to upload signed PDF: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }

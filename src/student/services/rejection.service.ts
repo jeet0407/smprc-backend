@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { EmailService } from '../../email/email.service';
 import { SlotGeneratorService } from './slot-generator.service';
+import { FinancialDeadlineService } from './financial-deadline.service';
 import {
   DocumentStatus,
   StepStatus,
@@ -23,6 +24,7 @@ export class RejectionService {
     private readonly audit: AuditService,
     private readonly emailService: EmailService,
     private readonly slotGenerator: SlotGeneratorService,
+    private readonly financialDeadline: FinancialDeadlineService,
   ) {}
 
   /**
@@ -47,6 +49,8 @@ export class RejectionService {
       rejectedBy: string; // step name
     };
   }> {
+    await this.financialDeadline.processPendingFinancialDeadlines();
+
     // 1. Validate feedback is provided
     if (!feedback || feedback.trim().length === 0) {
       throw new BadRequestException(
@@ -191,6 +195,13 @@ export class RejectionService {
         },
       });
     });
+
+    if (document.type === DocumentType.FINANCIAL) {
+      await this.financialDeadline.resumeFinancialAfterRejection(
+        documentId,
+        userId,
+      );
+    }
 
     // 8. Create audit log (OUTSIDE transaction)
     await this.audit.log({

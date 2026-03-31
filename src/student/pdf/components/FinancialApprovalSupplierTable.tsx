@@ -1,4 +1,5 @@
-import React from 'react';
+/* eslint-disable @typescript-eslint/no-unsafe-return */
+import * as React from 'react';
 import { Text, View } from '@react-pdf/renderer';
 import { styles } from '../styles';
 import type { FinancialSupplierItem } from '../types';
@@ -7,9 +8,12 @@ interface FinancialApprovalSupplierTableProps {
   items: FinancialSupplierItem[];
 }
 
+const formatAmount = (amount: number | '-'): string =>
+  amount === '-' ? '-' : `Rs ${amount.toLocaleString('en-IN')}`;
+
 export const FinancialApprovalSupplierTable = ({
   items,
-}: FinancialApprovalSupplierTableProps): React.ReactElement => {
+}: FinancialApprovalSupplierTableProps): React.JSX.Element => {
   const total = items.reduce((sum, item) => sum + item.totalAmount, 0);
 
   return (
@@ -24,7 +28,7 @@ export const FinancialApprovalSupplierTable = ({
           Rate (with GST)
         </Text>
         <Text style={styles.financialApprovalHeaderCellTotal}>
-          Total Amount
+          Total Amount (with GST)
         </Text>
         <Text style={styles.financialApprovalHeaderCellRemarks}>Remarks</Text>
       </View>
@@ -41,10 +45,10 @@ export const FinancialApprovalSupplierTable = ({
             {item.quantity}
           </Text>
           <Text style={styles.financialApprovalBodyCellRate}>
-            Rs {item.rateWithGst.toLocaleString('en-IN')}
+            {formatAmount(item.rateWithGst)}
           </Text>
           <Text style={styles.financialApprovalBodyCellTotal}>
-            Rs {item.totalAmount.toLocaleString('en-IN')}
+            {formatAmount(item.totalAmount)}/-
           </Text>
           <Text style={styles.financialApprovalBodyCellRemarks}>
             {item.remarks || '-'}
@@ -55,7 +59,7 @@ export const FinancialApprovalSupplierTable = ({
       <View style={styles.financialApprovalTotalRow}>
         <Text style={styles.financialApprovalTotalLabel}>Grand Total</Text>
         <Text style={styles.financialApprovalTotalValue}>
-          Rs {total.toLocaleString('en-IN')}
+          {formatAmount(total)}/-
         </Text>
       </View>
     </View>

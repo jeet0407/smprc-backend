@@ -24,6 +24,7 @@ import { RejectionService } from '../student/services/rejection.service';
 import { ApproveDocumentDto } from '../student/dto/approve-document.dto';
 import { RejectDocumentDto } from '../student/dto/reject-document.dto';
 import type { Request, Response } from 'express';
+import { UpdateFacultyLeaveDto } from './dto/update-faculty-leave.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
@@ -92,6 +93,16 @@ export class FacultyController {
   @Get('signature')
   getSignature(@Req() req: Express.Request) {
     return this.facultyService.getSignature(req.user!.id);
+  }
+
+  @Get('leave')
+  getLeaveStatus(@Req() req: Express.Request) {
+    return this.facultyService.getLeaveStatus(req.user!.id);
+  }
+
+  @Patch('leave')
+  updateLeave(@Req() req: Express.Request, @Body() dto: UpdateFacultyLeaveDto) {
+    return this.facultyService.updateLeaveStatus(req.user!.id, dto);
   }
 
   // Get single document details (for review)

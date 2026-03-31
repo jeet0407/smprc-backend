@@ -1,13 +1,23 @@
-/* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
-import React from 'react';
-import ReactPDF from '@react-pdf/renderer';
+import { createElement } from 'react';
+import type { ReactElement } from 'react';
+import { renderToStream } from '@react-pdf/renderer';
 import { EventDocument } from './EventDocument';
 import { FinancialApprovalDocument } from './FinancialApprovalDocument';
 import type { EventDocumentData, FinancialApprovalDocumentData } from './types';
 
+type DOMMatrixConstructor = typeof DOMMatrix;
+
+const globalWithDomMatrix = globalThis as typeof globalThis & {
+  DOMMatrix?: DOMMatrixConstructor;
+};
+
+const renderPdfToStream = renderToStream as (
+  element: ReactElement,
+) => Promise<NodeJS.ReadableStream>;
+
 // Polyfill DOMMatrix for Node.js environment
-if (typeof global.DOMMatrix === 'undefined') {
-  global.DOMMatrix = class DOMMatrix {
+if (typeof globalWithDomMatrix.DOMMatrix === 'undefined') {
+  class DOMMatrixPolyfill {
     m11: number;
     m12: number;
     m13: number;
@@ -61,8 +71,31 @@ if (typeof global.DOMMatrix === 'undefined') {
       }
     }
 
-    translate(x: number, y: number): DOMMatrix {
-      const result = new DOMMatrix();
+    static fromFloat32Array(array32: Float32Array): DOMMatrixPolyfill {
+      return new DOMMatrixPolyfill(Array.from(array32));
+    }
+
+    static fromFloat64Array(array64: Float64Array): DOMMatrixPolyfill {
+      return new DOMMatrixPolyfill(Array.from(array64));
+    }
+
+    static fromMatrix(other?: DOMMatrixInit): DOMMatrixPolyfill {
+      if (!other) {
+        return new DOMMatrixPolyfill();
+      }
+
+      return new DOMMatrixPolyfill([
+        other.a ?? 1,
+        other.b ?? 0,
+        other.c ?? 0,
+        other.d ?? 1,
+        other.e ?? 0,
+        other.f ?? 0,
+      ]);
+    }
+
+    translate(x: number, y: number): DOMMatrixPolyfill {
+      const result = new DOMMatrixPolyfill();
       result.m11 = this.m11;
       result.m12 = this.m12;
       result.m21 = this.m21;
@@ -78,9 +111,9 @@ if (typeof global.DOMMatrix === 'undefined') {
       return result;
     }
 
-    scale(scaleX: number, scaleY?: number): DOMMatrix {
+    scale(scaleX: number, scaleY?: number): DOMMatrixPolyfill {
       const sy = scaleY ?? scaleX;
-      const result = new DOMMatrix();
+      const result = new DOMMatrixPolyfill();
       result.m11 = this.m11 * scaleX;
       result.m12 = this.m12 * scaleX;
       result.m21 = this.m21 * sy;
@@ -96,8 +129,8 @@ if (typeof global.DOMMatrix === 'undefined') {
       return result;
     }
 
-    multiply(other: DOMMatrix): DOMMatrix {
-      const result = new DOMMatrix();
+    multiply(other: DOMMatrixPolyfill): DOMMatrixPolyfill {
+      const result = new DOMMatrixPolyfill();
       result.m11 = this.m11 * other.m11 + this.m21 * other.m12;
       result.m12 = this.m12 * other.m11 + this.m22 * other.m12;
       result.m21 = this.m11 * other.m21 + this.m21 * other.m22;
@@ -120,11 +153,11 @@ if (typeof global.DOMMatrix === 'undefined') {
       };
     }
 
-    inverse(): DOMMatrix {
+    inverse(): DOMMatrixPolyfill {
       const det = this.m11 * this.m22 - this.m12 * this.m21;
-      if (det === 0) return new DOMMatrix();
+      if (det === 0) return new DOMMatrixPolyfill();
 
-      const result = new DOMMatrix();
+      const result = new DOMMatrixPolyfill();
       result.m11 = this.m22 / det;
       result.m12 = -this.m12 / det;
       result.m21 = -this.m21 / det;
@@ -139,7 +172,10 @@ if (typeof global.DOMMatrix === 'undefined') {
       result.f = result.m42;
       return result;
     }
-  } as any;
+  }
+
+  globalWithDomMatrix.DOMMatrix =
+    DOMMatrixPolyfill as unknown as DOMMatrixConstructor;
 }
 
 export * from './types';
@@ -148,9 +184,9 @@ export * from './types';
 export async function generateEventPDF(
   data: EventDocumentData,
 ): Promise<Buffer> {
-  const stream = await ReactPDF.renderToStream(
-    React.createElement(EventDocument, { data }),
-  );
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment
+  const pdfElement = createElement(EventDocument, { data });
+  const stream = await renderPdfToStream(pdfElement);
 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -163,9 +199,9 @@ export async function generateEventPDF(
 export async function generateFinancialApprovalPDF(
   data: FinancialApprovalDocumentData,
 ): Promise<Buffer> {
-  const stream = await ReactPDF.renderToStream(
-    React.createElement(FinancialApprovalDocument, { data }),
-  );
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment
+  const pdfElement = createElement(FinancialApprovalDocument, { data });
+  const stream = await renderPdfToStream(pdfElement);
 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];

@@ -37,6 +37,7 @@ enum DocumentStatus {
   IN_PROGRESS
   APPROVED
   REJECTED
+  CLOSED
 }
 
 enum StepStatus {
@@ -65,6 +66,7 @@ enum AuditAction {
   FINANCIAL_SUBMITTED
   FINANCIAL_APPROVED
   FINANCIAL_REJECTED
+  FINANCIAL_CLOSED
   FINANCIAL_DEADLINE_EXTENDED
   FINANCIAL_REMINDER_SENT
 
@@ -80,6 +82,8 @@ enum AuditAction {
   FACULTY_ACTIVATED
   FACULTY_DEACTIVATED
   FACULTY_UPDATED
+  FACULTY_LEAVE_SET
+  FACULTY_LEAVE_CLEARED
 
   // Signature lifecycle
   SIGNATURE_UPLOADED
@@ -107,6 +111,7 @@ model User {
   role              UserRole
   isActive          Boolean  @default(true)
   mustResetPassword Boolean  @default(false)
+  isOnLeave         Boolean  @default(false)
 
   signatureUrl String?
 
@@ -121,7 +126,6 @@ model User {
   createdDocs   Document[]         @relation("CreatedBy")
   assignedSteps DocumentFlowStep[] @relation("AssignedUserSteps")
   audits        AuditLog[]
-  leaves        FacultyLeave[]
 }
 
 model Club {
@@ -229,17 +233,6 @@ model DocumentSlot {
   document Document @relation(fields: [documentId], references: [id])
 
   @@unique([documentId, slotKey])
-}
-
-model FacultyLeave {
-  id        String   @id @default(uuid())
-  facultyId String
-  fromDate  DateTime
-  toDate    DateTime
-
-  faculty User @relation(fields: [facultyId], references: [id])
-
-  @@index([facultyId, fromDate, toDate])
 }
 
 model AuditLog {
