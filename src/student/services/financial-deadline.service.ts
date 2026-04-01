@@ -549,6 +549,14 @@ export class FinancialDeadlineService implements OnModuleInit, OnModuleDestroy {
           title: document.title,
         },
       });
+
+      if (document.club.email) {
+        await this.email.sendClubFinancialDeactivationEmail({
+          to: document.club.email,
+          clubName: document.club.name,
+          documentTitle: document.title,
+        });
+      }
     }
 
     const expiredProposals = await this.prisma.document.findMany({

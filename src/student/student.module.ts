@@ -12,6 +12,7 @@ import {
   RejectionService,
   FinancialDeadlineService,
   FacultyLeaveWorkflowService,
+  QueryService,
 } from './services';
 import { EmailModule } from '../email/email.module';
 
@@ -28,12 +29,14 @@ import { EmailModule } from '../email/email.module';
     RejectionService,
     FinancialDeadlineService,
     FacultyLeaveWorkflowService,
+    QueryService,
   ],
   exports: [
     StudentService,
     ApprovalService,
     RejectionService,
     FacultyLeaveWorkflowService,
+    QueryService,
   ],
 })
 export class StudentModule {}

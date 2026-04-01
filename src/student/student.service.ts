@@ -14,6 +14,7 @@ import {
   Prisma,
   DocumentType,
 } from '@prisma/client';
+import { getActiveDocumentQueries } from './services/document-query-metadata';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { CreateFinancialDocumentDto } from './dto/create-financial-document.dto';
 import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
@@ -112,6 +113,8 @@ export class StudentService {
         sponsorBudget: true,
         allocatedBudget: true,
         allocatedSpent: true,
+        lockedSponsor: true,
+        lockedAllocated: true,
         createdAt: true,
       },
     });
@@ -122,14 +125,21 @@ export class StudentService {
 
     // Calculate available budgets
     const allocatedRemaining =
-      Number(club.allocatedBudget) - Number(club.allocatedSpent);
-    const totalAvailable = Number(club.sponsorBudget) + allocatedRemaining;
+      Number(club.allocatedBudget) -
+      Number(club.allocatedSpent) -
+      Number(club.lockedAllocated);
+    const sponsorAvailable =
+      Number(club.sponsorBudget) - Number(club.lockedSponsor);
+    const totalAvailable = sponsorAvailable + allocatedRemaining;
 
     return {
       ...club,
       sponsorBudget: Number(club.sponsorBudget),
       allocatedBudget: Number(club.allocatedBudget),
       allocatedSpent: Number(club.allocatedSpent),
+      lockedSponsor: Number(club.lockedSponsor),
+      lockedAllocated: Number(club.lockedAllocated),
+      sponsorAvailable,
       allocatedRemaining,
       totalAvailable,
     };
@@ -171,6 +181,8 @@ export class StudentService {
               sponsorBudget: true,
               allocatedBudget: true,
               allocatedSpent: true,
+              lockedSponsor: true,
+              lockedAllocated: true,
             },
           })
         : null,
@@ -207,15 +219,22 @@ export class StudentService {
     const sponsorBudget = Number(club?.sponsorBudget || 0);
     const allocatedBudget = Number(club?.allocatedBudget || 0);
     const allocatedSpent = Number(club?.allocatedSpent || 0);
-    const allocatedRemaining = allocatedBudget - allocatedSpent;
-    const totalAvailable = sponsorBudget + allocatedRemaining;
+    const lockedSponsor = Number(club?.lockedSponsor || 0);
+    const lockedAllocated = Number(club?.lockedAllocated || 0);
+    const sponsorAvailable = sponsorBudget - lockedSponsor;
+    const allocatedRemaining =
+      allocatedBudget - allocatedSpent - lockedAllocated;
+    const totalAvailable = sponsorAvailable + allocatedRemaining;
 
     return {
       documents: stats,
       budget: {
         sponsor: sponsorBudget,
         allocated: allocatedBudget,
-        allocatedSpent,
+        spent: allocatedSpent,
+        lockedSponsor,
+        lockedAllocated,
+        sponsorAvailable,
         allocatedRemaining,
         totalAvailable,
       },
@@ -248,6 +267,7 @@ export class StudentService {
         currentStep: true,
         pdfUrl: true,
         eventDate: true,
+        metadata: true,
         createdAt: true,
         updatedAt: true,
         steps: {
@@ -274,7 +294,12 @@ export class StudentService {
       orderBy: {
         createdAt: 'desc',
       },
-    });
+    }).then((documents) =>
+      documents.map((document) => ({
+        ...document,
+        activeQueries: getActiveDocumentQueries(document.metadata),
+      })),
+    );
   }
 
   // =========================
@@ -341,6 +366,7 @@ export class StudentService {
         document.type === DocumentType.FINANCIAL
           ? this.financialDeadline.getDeadlineSnapshot(document)
           : null,
+      activeQueries: getActiveDocumentQueries(document.metadata),
       pdfUrl,
     };
   }

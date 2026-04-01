@@ -10,6 +10,10 @@ import { EmailService } from '../../email/email.service';
 import { SlotGeneratorService } from './slot-generator.service';
 import { FinancialDeadlineService } from './financial-deadline.service';
 import {
+  resolveActiveDocumentQueries,
+  toDocumentMetadataJsonValue,
+} from './document-query-metadata';
+import {
   DocumentStatus,
   StepStatus,
   UserRole,
@@ -148,6 +152,8 @@ export class RejectionService {
     const budgetWasLocked = !!officeClerkStep;
 
     const updatedDocument = await this.prisma.$transaction(async (tx) => {
+      const actedAt = new Date();
+
       // Update current step to REJECTED
       await tx.documentFlowStep.update({
         where: { id: currentStep.id },
@@ -155,7 +161,7 @@ export class RejectionService {
           status: StepStatus.REJECTED,
           assignedUserId: userId, // Record who rejected
           feedback: feedback.trim(),
-          actedAt: new Date(),
+          actedAt,
         },
       });
 
@@ -184,6 +190,14 @@ export class RejectionService {
         where: { id: documentId },
         data: {
           status: DocumentStatus.REJECTED,
+          metadata: toDocumentMetadataJsonValue(
+            resolveActiveDocumentQueries(
+              document.metadata,
+              currentStep.stepOrder,
+              'REJECTED',
+              actedAt,
+            ),
+          ),
           updatedAt: new Date(),
           // currentStep remains unchanged - shows where it was rejected
         },

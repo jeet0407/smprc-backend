@@ -26,6 +26,16 @@ export type DocumentRejectionEmailData = {
   documentId: string;
 };
 
+export type DocumentQueryEmailData = {
+  to: string;
+  clubName: string;
+  documentTitle: string;
+  raisedByName: string;
+  stepName: string;
+  queryMessage: string;
+  documentId: string;
+};
+
 export type FinancialDeadlineReminderEmailData = {
   to: string;
   studentName: string;
@@ -33,6 +43,12 @@ export type FinancialDeadlineReminderEmailData = {
   daysLeft: number;
   documentId?: string;
   actionPath?: string;
+};
+
+export type ClubFinancialDeactivationEmailData = {
+  to: string;
+  clubName: string;
+  documentTitle: string;
 };
 
 @Injectable()
@@ -156,6 +172,45 @@ export class EmailService {
     }
   }
 
+  async sendDocumentQueryEmail(data: DocumentQueryEmailData): Promise<boolean> {
+    const {
+      to,
+      clubName,
+      documentTitle,
+      raisedByName,
+      stepName,
+      queryMessage,
+      documentId,
+    } = data;
+    const documentLink = `${this.frontendUrl}/dashboard/student/documents/${documentId}`;
+
+    try {
+      const { error } = await this.resend.emails.send({
+        from: `SAMPARK <${this.from}>`,
+        to,
+        subject: `Query Raised - ${documentTitle}`,
+        html: this.getDocumentQueryEmailTemplate(
+          clubName,
+          documentTitle,
+          raisedByName,
+          stepName,
+          queryMessage,
+          documentLink,
+        ),
+      });
+
+      if (error) {
+        console.error('Document query notification email error:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Email service error:', error);
+      return false;
+    }
+  }
+
   async sendFinancialDeadlineReminderEmail(
     data: FinancialDeadlineReminderEmailData,
   ): Promise<boolean> {
@@ -180,6 +235,34 @@ export class EmailService {
 
       if (error) {
         console.error('Financial deadline reminder email error:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Email service error:', error);
+      return false;
+    }
+  }
+
+  async sendClubFinancialDeactivationEmail(
+    data: ClubFinancialDeactivationEmailData,
+  ): Promise<boolean> {
+    const { to, clubName, documentTitle } = data;
+
+    try {
+      const { error } = await this.resend.emails.send({
+        from: `SAMPARK <${this.from}>`,
+        to,
+        subject: `Club Deactivated - Financial Approval Deadline Missed`,
+        html: this.getClubFinancialDeactivationTemplate(
+          clubName,
+          documentTitle,
+        ),
+      });
+
+      if (error) {
+        console.error('Club financial deactivation email error:', error);
         return false;
       }
 
@@ -483,6 +566,82 @@ export class EmailService {
     `;
   }
 
+  private getDocumentQueryEmailTemplate(
+    clubName: string,
+    documentTitle: string,
+    raisedByName: string,
+    stepName: string,
+    queryMessage: string,
+    documentLink: string,
+  ): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Query Raised on Document</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Query Raised</h1>
+        <p style="color: #fde68a; margin: 10px 0 0 0; font-size: 16px;">Review Needed</p>
+      </div>
+
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${clubName}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          An authority has raised a query on your document. Please review the message below before the approval process continues.
+        </p>
+
+        <div style="background-color: #f3f4f6; border-radius: 8px; padding: 20px; margin: 25px 0;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top; width: 120px;">Document:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0; font-weight: 600;">${documentTitle}</td>
+            </tr>
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top;">Raised by:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0;">${raisedByName}</td>
+            </tr>
+            <tr>
+              <td style="color: #6b7280; font-size: 14px; padding: 8px 0; vertical-align: top;">Stage:</td>
+              <td style="color: #111827; font-size: 14px; padding: 8px 0;">${stepName}</td>
+            </tr>
+          </table>
+        </div>
+
+        <div style="background-color: #fffbeb; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
+          <p style="color: #92400e; font-size: 13px; font-weight: 600; margin: 0 0 8px 0;">Query Message:</p>
+          <p style="color: #78350f; font-size: 14px; line-height: 1.6; margin: 0;">${queryMessage}</p>
+        </div>
+
+        <div style="text-align: center; margin: 35px 0;">
+          <a href="${documentLink}" style="display: inline-block; background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);">
+            View Document
+          </a>
+        </div>
+      </div>
+
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          This is an automated notification from SAMPARK.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          &copy; ${new Date().getFullYear()} SAMPARK. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+
   private getFinancialDeadlineReminderTemplate(
     studentName: string,
     documentTitle: string,
@@ -531,6 +690,56 @@ export class EmailService {
         </p>
         <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
           © ${new Date().getFullYear()} SAMPARK. All rights reserved.
+        </p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  }
+
+  private getClubFinancialDeactivationTemplate(
+    clubName: string,
+    documentTitle: string,
+  ): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Club Deactivated</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Club Deactivated</h1>
+        <p style="color: #fecaca; margin: 10px 0 0 0; font-size: 16px;">Financial approval deadline missed</p>
+      </div>
+
+      <div style="padding: 40px 30px;">
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Hello <strong>${clubName}</strong>,
+        </p>
+        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
+          Your club <strong>${clubName}</strong> has been deactivated because you failed to submit the financial approval <strong>${documentTitle}</strong> within the given time limit.
+        </p>
+
+        <div style="background-color: #fef2f2; border-left: 4px solid #dc2626; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
+          <p style="color: #991b1b; font-size: 14px; line-height: 1.6; margin: 0;">
+            Please submit a physical financial approval copy and contact the office clerk to get your club activated again.
+          </p>
+        </div>
+      </div>
+
+      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
+          This is an automated notification from SAMPARK.
+        </p>
+        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
+          &copy; ${new Date().getFullYear()} SAMPARK. All rights reserved.
         </p>
       </div>
     </div>

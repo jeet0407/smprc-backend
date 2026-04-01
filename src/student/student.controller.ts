@@ -29,6 +29,7 @@ import { RejectDocumentDto } from './dto/reject-document.dto';
 import { DocumentSubmissionService } from './services/document-submission.service';
 import { ApprovalService } from './services/approval.service';
 import { RejectionService } from './services/rejection.service';
+import { QueryService } from './services/query.service';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 import { plainToInstance } from 'class-transformer';
@@ -44,6 +45,7 @@ export class StudentController {
     private readonly documentSubmission: DocumentSubmissionService,
     private readonly approvalService: ApprovalService,
     private readonly rejectionService: RejectionService,
+    private readonly queryService: QueryService,
   ) {}
 
   private async parseFinancialPayload(
@@ -333,6 +335,15 @@ export class StudentController {
       documentId,
       dto.feedback,
     );
+  }
+
+  @Patch('documents/:id/queries/:queryId/close')
+  closeDocumentQuery(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Param('queryId') queryId: string,
+  ) {
+    return this.queryService.closeQuery(req.user!.id, documentId, queryId);
   }
 
   // Get rejection details for a document

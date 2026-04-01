@@ -15,6 +15,10 @@ import {
 import { SlotGeneratorService } from './slot-generator.service';
 import { FacultyLeaveWorkflowService } from './faculty-leave-workflow.service';
 import {
+  resolveActiveDocumentQueries,
+  toDocumentMetadataJsonValue,
+} from './document-query-metadata';
+import {
   DocumentStatus,
   StepStatus,
   UserRole,
@@ -206,6 +210,8 @@ export class ApprovalService {
 
     // 13. Update database (TRANSACTION - no S3 or audit)
     const updatedDocument = await this.prisma.$transaction(async (tx) => {
+      const actedAt = new Date();
+
       // Update current step
       await tx.documentFlowStep.update({
         where: { id: currentStep.id },
@@ -213,7 +219,7 @@ export class ApprovalService {
           status: StepStatus.APPROVED,
           assignedUserId: userId, // Record who approved
           feedback: feedback || null,
-          actedAt: new Date(),
+          actedAt,
         },
       });
 
@@ -258,6 +264,14 @@ export class ApprovalService {
           status: newStatus,
           currentStep: nextStep,
           pdfUrl: newPdfKey,
+          metadata: toDocumentMetadataJsonValue(
+            resolveActiveDocumentQueries(
+              document.metadata,
+              currentStep.stepOrder,
+              'APPROVED',
+              actedAt,
+            ),
+          ),
           updatedAt: new Date(),
         },
         select: {

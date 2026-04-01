@@ -20,11 +20,13 @@ import { JwtAuthGuard } from '../common/guards/jwt.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
-import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+import { UpdateOfficeClubBudgetDto } from './dto/update-office-club-budget.dto';
 import { ApprovalService } from '../student/services/approval.service';
 import { RejectionService } from '../student/services/rejection.service';
+import { QueryService } from '../student/services/query.service';
 import { ApproveDocumentDto } from '../student/dto/approve-document.dto';
 import { RejectDocumentDto } from '../student/dto/reject-document.dto';
+import { QueryDocumentDto } from '../student/dto/query-document.dto';
 import type { Request, Response } from 'express';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -34,6 +36,7 @@ export class OfficeController {
     private office: OfficeService,
     private approvalService: ApprovalService,
     private rejectionService: RejectionService,
+    private queryService: QueryService,
   ) {}
 
   // Get office user profile
@@ -75,15 +78,37 @@ export class OfficeController {
     return this.office.getClubDetails(clubId);
   }
 
-  // Only DEAN_SW can update club budgets
-  @Roles(UserRole.DEAN_SW)
+  // DEAN_SW and OFFICE_CLERK can update club budgets with different rules
+  @Roles(UserRole.DEAN_SW, UserRole.OFFICE_CLERK)
   @Patch('clubs/:id/budget')
   updateClubBudget(
     @Param('id') clubId: string,
-    @Body() dto: UpdateClubBudgetDto,
+    @Body() dto: UpdateOfficeClubBudgetDto,
     @Req() req: Express.Request,
   ) {
-    return this.office.updateClubBudget(clubId, dto, req.user!.id);
+    return this.office.updateClubBudget(
+      clubId,
+      dto,
+      req.user!.id,
+      req.user!.role,
+    );
+  }
+
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('budget-audits/clubs')
+  getClubBudgetAudits(
+    @Query('limit') limit = '10',
+    @Query('offset') offset = '0',
+  ) {
+    return this.office.getClubBudgetAudits(
+      Math.min(Number(limit), 100),
+      Number(offset),
+    );
   }
 
   // Get dashboard stats for office roles
@@ -96,6 +121,20 @@ export class OfficeController {
   @Get('dashboard/stats')
   getDashboardStats() {
     return this.office.getDashboardStats();
+  }
+
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('dashboard/approved-events')
+  getApprovedEvents(@Query('limit') limit = '10', @Query('offset') offset = '0') {
+    return this.office.getApprovedProposalEvents(
+      Math.min(Number(limit), 100),
+      Number(offset),
+    );
   }
 
   // Get recent activities/audits
@@ -213,6 +252,21 @@ export class OfficeController {
       documentId,
       dto.feedback,
     );
+  }
+
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Post('documents/:id/query')
+  raiseQuery(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: QueryDocumentDto,
+  ) {
+    return this.queryService.raiseQuery(req.user!.id, documentId, dto.message);
   }
 
   // Upload signature

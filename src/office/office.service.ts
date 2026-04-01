@@ -7,10 +7,17 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { S3Service } from '../s3/s3.service';
-import { AuditAction, UserRole, StepStatus } from '@prisma/client';
-import { UpdateClubBudgetDto } from '../admin/dto/update-club-budget.dto';
+import {
+  AuditAction,
+  UserRole,
+  StepStatus,
+  DocumentStatus,
+  DocumentType,
+} from '@prisma/client';
+import { UpdateOfficeClubBudgetDto } from './dto/update-office-club-budget.dto';
 import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 import { Readable } from 'stream';
+import { getActiveDocumentQueries } from '../student/services/document-query-metadata';
 
 type AuditChange = {
   field: string;
@@ -135,12 +142,15 @@ export class OfficeService {
 
   async updateClubBudget(
     clubId: string,
-    dto: UpdateClubBudgetDto,
+    dto: UpdateOfficeClubBudgetDto,
     userId: string,
+    userRole: UserRole,
   ) {
-    // Validate non-negative
-    if (dto.allocatedBudget < 0) {
-      throw new BadRequestException('Allocated budget cannot be negative');
+    if (
+      userRole !== UserRole.DEAN_SW &&
+      userRole !== UserRole.OFFICE_CLERK
+    ) {
+      throw new ForbiddenException('You do not have permission to edit budgets');
     }
 
     const club = await this.prisma.club.findUnique({
@@ -151,39 +161,119 @@ export class OfficeService {
       throw new NotFoundException('Club not found');
     }
 
+    const oldSponsorBudget = Number(club.sponsorBudget);
     const oldAllocatedBudget = Number(club.allocatedBudget);
-    const newAllocatedBudget = dto.allocatedBudget;
+    const oldAllocatedSpent = Number(club.allocatedSpent);
 
-    // Check if this is a new allocation (different from current)
-    const isNewAllocation = oldAllocatedBudget !== newAllocatedBudget;
+    if (userRole === UserRole.DEAN_SW) {
+      if (dto.allocatedBudget === undefined) {
+        throw new BadRequestException('Allocated budget is required');
+      }
 
-    // Update club budget - always reset allocatedSpent when budget changes
-    const updatedClub = await this.prisma.club.update({
-      where: { id: clubId },
-      data: {
-        allocatedBudget: newAllocatedBudget,
-        allocatedSpent: 0, // Always reset to 0 on new allocation
-        // sponsorBudget remains unchanged
-      },
-    });
+      if (dto.allocatedBudget < 0) {
+        throw new BadRequestException('Allocated budget cannot be negative');
+      }
 
-    const changes: AuditChange[] = [
-      {
-        field: 'allocatedBudget',
-        label: 'Allocated Budget',
-        old: oldAllocatedBudget,
-        new: newAllocatedBudget,
-      },
-    ];
+      const newAllocatedBudget = dto.allocatedBudget;
+      const isNewAllocation = oldAllocatedBudget !== newAllocatedBudget;
 
-    if (isNewAllocation) {
+      const updatedClub = await this.prisma.club.update({
+        where: { id: clubId },
+        data: {
+          allocatedBudget: newAllocatedBudget,
+          allocatedSpent: 0,
+        },
+      });
+
+      const changes: AuditChange[] = [
+        {
+          field: 'allocatedBudget',
+          label: 'Allocated Budget',
+          old: oldAllocatedBudget,
+          new: newAllocatedBudget,
+        },
+      ];
+
+      if (isNewAllocation) {
+        changes.push({
+          field: 'allocatedSpent',
+          label: 'Allocated Spent',
+          old: oldAllocatedSpent,
+          new: 0,
+        });
+      }
+
+      await this.audit.log({
+        userId,
+        action: AuditAction.CLUB_UPDATED,
+        meta: {
+          entity: 'CLUB',
+          entityId: club.id,
+          entityName: club.name,
+          updateType: 'BUDGET_ALLOCATION',
+          editorRole: userRole,
+          isNewAcademicYear: isNewAllocation,
+          changes,
+        },
+      });
+
+      return {
+        ...updatedClub,
+        message: isNewAllocation
+          ? 'New academic year budget allocated. Allocated spent has been reset to Rs 0.'
+          : 'Budget updated successfully.',
+      };
+    }
+
+    const remark = dto.remark?.trim();
+    if (!remark) {
+      throw new BadRequestException(
+        'Remark is required when office clerk edits club budgets',
+      );
+    }
+
+    const newSponsorBudget =
+      dto.sponsorBudget !== undefined ? dto.sponsorBudget : oldSponsorBudget;
+    const newAllocatedSpent =
+      dto.allocatedSpent !== undefined ? dto.allocatedSpent : oldAllocatedSpent;
+
+    if (dto.allocatedBudget !== undefined && dto.allocatedBudget !== oldAllocatedBudget) {
+      throw new BadRequestException(
+        'Office clerk can only edit sponsor budget and allocated spent',
+      );
+    }
+
+    const changes: AuditChange[] = [];
+
+    if (oldSponsorBudget !== newSponsorBudget) {
+      changes.push({
+        field: 'sponsorBudget',
+        label: 'Sponsor Budget',
+        old: oldSponsorBudget,
+        new: newSponsorBudget,
+      });
+    }
+
+    if (oldAllocatedSpent !== newAllocatedSpent) {
       changes.push({
         field: 'allocatedSpent',
         label: 'Allocated Spent',
-        old: Number(club.allocatedSpent),
-        new: 0,
+        old: oldAllocatedSpent,
+        new: newAllocatedSpent,
       });
     }
+
+    if (changes.length === 0) {
+      throw new BadRequestException('No budget changes were provided');
+    }
+
+    const updatedClub = await this.prisma.club.update({
+      where: { id: clubId },
+      data: {
+        sponsorBudget: newSponsorBudget,
+        allocatedSpent: newAllocatedSpent,
+      },
+    });
 
     await this.audit.log({
       userId,
@@ -192,17 +282,52 @@ export class OfficeService {
         entity: 'CLUB',
         entityId: club.id,
         entityName: club.name,
-        updateType: 'BUDGET_ALLOCATION',
-        isNewAcademicYear: isNewAllocation,
+        updateType: 'BUDGET_EDIT',
+        editorRole: userRole,
+        remark,
         changes,
       },
     });
 
     return {
       ...updatedClub,
-      message: isNewAllocation
-        ? 'New academic year budget allocated. Allocated spent has been reset to Rs 0.'
-        : 'Budget updated successfully.',
+      message: 'Club budget updated successfully.',
+    };
+  }
+
+  async getClubBudgetAudits(limit: number, offset: number) {
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        action: AuditAction.CLUB_UPDATED,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            role: true,
+          },
+        },
+      },
+    });
+
+    const filteredLogs = logs.filter((log) => {
+      const meta = (log.meta as Record<string, unknown> | null) || null;
+      return (
+        meta?.entity === 'CLUB' &&
+        meta.updateType === 'BUDGET_EDIT' &&
+        meta.editorRole === UserRole.OFFICE_CLERK
+      );
+    });
+
+    return {
+      logs: filteredLogs.slice(offset, offset + limit),
+      total: filteredLogs.length,
+      limit,
+      offset,
     };
   }
 
@@ -238,6 +363,57 @@ export class OfficeService {
         totalLockedSponsor: Number(budgetStats._sum.lockedSponsor ?? 0),
         totalLockedAllocated: Number(budgetStats._sum.lockedAllocated ?? 0),
       },
+    };
+  }
+
+  async getApprovedProposalEvents(limit: number, offset: number) {
+    const [events, total] = await Promise.all([
+      this.prisma.document.findMany({
+        where: {
+          type: DocumentType.PROPOSAL,
+          status: DocumentStatus.APPROVED,
+          eventDate: {
+            not: null,
+          },
+        },
+        orderBy: [{ eventDate: 'desc' }, { updatedAt: 'desc' }],
+        take: limit,
+        skip: offset,
+        select: {
+          id: true,
+          title: true,
+          eventDate: true,
+          updatedAt: true,
+          club: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          createdBy: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
+      }),
+      this.prisma.document.count({
+        where: {
+          type: DocumentType.PROPOSAL,
+          status: DocumentStatus.APPROVED,
+          eventDate: {
+            not: null,
+          },
+        },
+      }),
+    ]);
+
+    return {
+      events,
+      total,
+      limit,
+      offset,
     };
   }
 
@@ -288,7 +464,10 @@ export class OfficeService {
     return filtered.map((step) => ({
       stepId: step.id,
       stepOrder: step.stepOrder,
-      document: step.document,
+      document: {
+        ...step.document,
+        activeQueries: getActiveDocumentQueries(step.document.metadata),
+      },
     }));
   }
 
@@ -429,6 +608,7 @@ export class OfficeService {
 
     return {
       ...document,
+      activeQueries: getActiveDocumentQueries(document.metadata),
       pdfUrl,
       myStep: myStep
         ? {

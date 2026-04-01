@@ -11,6 +11,7 @@ import { AuditAction, StepStatus, UserRole } from '@prisma/client';
 import { Readable } from 'stream';
 import { isValidImageBuffer, isSafeFilename } from '../common/sanitize';
 import { UpdateFacultyLeaveDto } from './dto/update-faculty-leave.dto';
+import { getActiveDocumentQueries } from '../student/services/document-query-metadata';
 
 @Injectable()
 export class FacultyService {
@@ -136,6 +137,7 @@ export class FacultyService {
             status: true,
             currentStep: true,
             pdfUrl: true,
+            metadata: true,
             createdAt: true,
             club: {
               select: {
@@ -166,7 +168,10 @@ export class FacultyService {
     return filtered.map((step) => ({
       stepId: step.id,
       stepOrder: step.stepOrder,
-      document: step.document,
+      document: {
+        ...step.document,
+        activeQueries: getActiveDocumentQueries(step.document.metadata),
+      },
     }));
   }
 
@@ -390,6 +395,7 @@ export class FacultyService {
 
     return {
       ...document,
+      activeQueries: getActiveDocumentQueries(document.metadata),
       pdfUrl,
       myStep: myStep
         ? {

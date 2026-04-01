@@ -21,8 +21,10 @@ import { UserRole } from '@prisma/client';
 import { FacultyService } from './faculty.service';
 import { ApprovalService } from '../student/services/approval.service';
 import { RejectionService } from '../student/services/rejection.service';
+import { QueryService } from '../student/services/query.service';
 import { ApproveDocumentDto } from '../student/dto/approve-document.dto';
 import { RejectDocumentDto } from '../student/dto/reject-document.dto';
+import { QueryDocumentDto } from '../student/dto/query-document.dto';
 import type { Request, Response } from 'express';
 import { UpdateFacultyLeaveDto } from './dto/update-faculty-leave.dto';
 
@@ -34,6 +36,7 @@ export class FacultyController {
     private facultyService: FacultyService,
     private approvalService: ApprovalService,
     private rejectionService: RejectionService,
+    private queryService: QueryService,
   ) {}
 
   // Get faculty profile
@@ -155,5 +158,14 @@ export class FacultyController {
       documentId,
       dto.feedback,
     );
+  }
+
+  @Post('documents/:id/query')
+  raiseQuery(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Body() dto: QueryDocumentDto,
+  ) {
+    return this.queryService.raiseQuery(req.user!.id, documentId, dto.message);
   }
 }

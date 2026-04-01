@@ -7,3 +7,4 @@ export * from './approval.service';
 export * from './rejection.service';
 export * from './financial-deadline.service';
 export * from './faculty-leave-workflow.service';
+export * from './query.service';

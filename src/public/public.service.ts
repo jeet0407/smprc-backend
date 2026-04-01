@@ -31,6 +31,7 @@ export class PublicService {
         name: true,
         email: true,
         department: true,
+        isOnLeave: true,
       },
       orderBy: {
         name: 'asc',
