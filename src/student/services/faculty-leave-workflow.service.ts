@@ -65,6 +65,9 @@ export class FacultyLeaveWorkflowService {
     let skippedSteps = 0;
     for (const documentId of currentDocumentIds) {
       const result = await this.processCurrentStepIfFacultyOnLeave(documentId);
+      if (result.status === DocumentStatus.IN_PROGRESS) {
+        await this.notifyCurrentStepAuthority(documentId);
+      }
       skippedSteps += result.skippedSteps;
     }
 
@@ -129,20 +132,6 @@ export class FacultyLeaveWorkflowService {
         currentStep.status !== StepStatus.PENDING ||
         !currentStep.assignedUserId
       ) {
-        if (
-          document.status === DocumentStatus.IN_PROGRESS &&
-          currentStep?.assignedRole === UserRole.FACULTY &&
-          currentStep.assignedUserId
-        ) {
-          await this.notifyFaculty(
-            currentStep.assignedUserId,
-            document.title,
-            document.club.name,
-            document.createdBy.name,
-            document.id,
-          );
-        }
-
         return {
           documentId: document.id,
           status: document.status,
@@ -156,14 +145,6 @@ export class FacultyLeaveWorkflowService {
 
       const onLeave = await this.isFacultyOnLeave(currentStep.assignedUserId);
       if (!onLeave) {
-        await this.notifyFaculty(
-          currentStep.assignedUserId,
-          document.title,
-          document.club.name,
-          document.createdBy.name,
-          document.id,
-        );
-
         return {
           documentId: document.id,
           status: document.status,
@@ -236,6 +217,58 @@ export class FacultyLeaveWorkflowService {
 
       skippedSteps += 1;
     }
+  }
+
+  async notifyCurrentStepAuthority(documentId: string): Promise<void> {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        currentStep: true,
+        club: {
+          select: {
+            name: true,
+          },
+        },
+        createdBy: {
+          select: {
+            name: true,
+          },
+        },
+        steps: {
+          orderBy: { stepOrder: 'asc' },
+          select: {
+            stepOrder: true,
+            assignedRole: true,
+            assignedUserId: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!document || document.status !== DocumentStatus.IN_PROGRESS) {
+      return;
+    }
+
+    const currentStep = document.steps.find(
+      (step) => step.stepOrder === document.currentStep,
+    );
+
+    if (!currentStep || currentStep.status !== StepStatus.PENDING) {
+      return;
+    }
+
+    await this.notifyCurrentAuthority(
+      currentStep.assignedRole,
+      currentStep.assignedUserId,
+      document.title,
+      document.club.name,
+      document.createdBy.name,
+      document.id,
+    );
   }
 
   private async applyOnLeaveStamp(
@@ -312,11 +345,64 @@ export class FacultyLeaveWorkflowService {
 
     await this.email.sendNewDocumentNotification({
       to: faculty.email,
-      facultyName: faculty.name || 'Faculty',
+      recipientName: faculty.name || 'Faculty',
+      recipientRole: UserRole.FACULTY,
       documentTitle,
       clubName,
       submittedBy,
       documentId,
     });
+  }
+
+  private async notifyCurrentAuthority(
+    role: UserRole,
+    assignedUserId: string | null,
+    documentTitle: string,
+    clubName: string,
+    submittedBy: string,
+    documentId: string,
+  ): Promise<void> {
+    if (role === UserRole.FACULTY) {
+      if (!assignedUserId) {
+        return;
+      }
+
+      await this.notifyFaculty(
+        assignedUserId,
+        documentTitle,
+        clubName,
+        submittedBy,
+        documentId,
+      );
+      return;
+    }
+
+    const recipients = await this.prisma.user.findMany({
+      where: {
+        role,
+        isActive: true,
+      },
+      select: {
+        email: true,
+        name: true,
+        role: true,
+      },
+    });
+
+    await Promise.all(
+      recipients
+        .filter((recipient) => !!recipient.email)
+        .map((recipient) =>
+          this.email.sendNewDocumentNotification({
+            to: recipient.email!,
+            recipientName: recipient.name || 'Authority',
+            recipientRole: recipient.role,
+            documentTitle,
+            clubName,
+            submittedBy,
+            documentId,
+          }),
+        ),
+    );
   }
 }

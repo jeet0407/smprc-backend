@@ -337,15 +337,6 @@ export class StudentController {
     );
   }
 
-  @Patch('documents/:id/queries/:queryId/close')
-  closeDocumentQuery(
-    @Req() req: Request,
-    @Param('id') documentId: string,
-    @Param('queryId') queryId: string,
-  ) {
-    return this.queryService.closeQuery(req.user!.id, documentId, queryId);
-  }
-
   // Get rejection details for a document
   @Get('documents/:id/rejection')
   getRejectionDetails(@Param('id') documentId: string) {

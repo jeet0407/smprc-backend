@@ -161,6 +161,17 @@ export class OfficeController {
     return this.office.getDocumentHistory(req.user!.id, req.user!.role);
   }
 
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Get('documents/in-progress')
+  getInProgressDocuments(@Req() req: Express.Request) {
+    return this.office.getInProgressDocuments(req.user!.id, req.user!.role);
+  }
+
   // Get documents pending for office review
   @Roles(
     UserRole.OFFICE_CLERK,
@@ -267,6 +278,21 @@ export class OfficeController {
     @Body() dto: QueryDocumentDto,
   ) {
     return this.queryService.raiseQuery(req.user!.id, documentId, dto.message);
+  }
+
+  @Roles(
+    UserRole.OFFICE_CLERK,
+    UserRole.CHAIRMAN_F_SW,
+    UserRole.ASSOCIATE_DEAN_SW,
+    UserRole.DEAN_SW,
+  )
+  @Patch('documents/:id/queries/:queryId/close')
+  closeDocumentQuery(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Param('queryId') queryId: string,
+  ) {
+    return this.queryService.closeQuery(req.user!.id, documentId, queryId);
   }
 
   // Upload signature

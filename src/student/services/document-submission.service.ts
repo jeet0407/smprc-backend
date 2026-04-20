@@ -220,6 +220,10 @@ export class DocumentSubmissionService {
         data.documentId,
       );
 
+    await this.facultyLeaveWorkflow.notifyCurrentStepAuthority(
+      leaveAdjustedDocument.documentId,
+    );
+
     return {
       message: 'Document submitted successfully for approval workflow',
       document: {

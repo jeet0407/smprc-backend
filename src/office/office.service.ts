@@ -530,6 +530,64 @@ export class OfficeService {
     }));
   }
 
+  async getInProgressDocuments(userId: string, role: UserRole) {
+    const officeRoles: UserRole[] = [
+      UserRole.OFFICE_CLERK,
+      UserRole.CHAIRMAN_F_SW,
+      UserRole.ASSOCIATE_DEAN_SW,
+      UserRole.DEAN_SW,
+    ];
+
+    if (!officeRoles.includes(role)) {
+      throw new ForbiddenException('Not an office role');
+    }
+
+    const steps = await this.prisma.documentFlowStep.findMany({
+      where: {
+        assignedRole: role,
+        assignedUserId: userId,
+        status: StepStatus.APPROVED,
+        document: {
+          status: 'IN_PROGRESS',
+        },
+      },
+      include: {
+        document: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            pdfUrl: true,
+            currentStep: true,
+            metadata: true,
+            createdAt: true,
+            club: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        actedAt: 'desc',
+      },
+    });
+
+    return steps.map((step) => ({
+      stepId: step.id,
+      stepOrder: step.stepOrder,
+      status: step.status,
+      feedback: step.feedback,
+      actedAt: step.actedAt,
+      document: {
+        ...step.document,
+        activeQueries: getActiveDocumentQueries(step.document.metadata),
+      },
+    }));
+  }
+
   // =========================
   // Document details (for review)
   // =========================

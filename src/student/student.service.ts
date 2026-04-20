@@ -256,50 +256,52 @@ export class StudentService {
       where.status = { not: 'PREVIEW' as DocumentStatus };
     }
 
-    return this.prisma.document.findMany({
-      where,
-      select: {
-        id: true,
-        title: true,
-        type: true,
-        proposalId: true,
-        status: true,
-        currentStep: true,
-        pdfUrl: true,
-        eventDate: true,
-        metadata: true,
-        createdAt: true,
-        updatedAt: true,
-        steps: {
-          select: {
-            id: true,
-            stepOrder: true,
-            status: true,
-            feedback: true,
-            actedAt: true,
-            assignedRole: true,
-            assignedUser: {
-              select: {
-                id: true,
-                name: true,
-                role: true,
+    return this.prisma.document
+      .findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          type: true,
+          proposalId: true,
+          status: true,
+          currentStep: true,
+          pdfUrl: true,
+          eventDate: true,
+          metadata: true,
+          createdAt: true,
+          updatedAt: true,
+          steps: {
+            select: {
+              id: true,
+              stepOrder: true,
+              status: true,
+              feedback: true,
+              actedAt: true,
+              assignedRole: true,
+              assignedUser: {
+                select: {
+                  id: true,
+                  name: true,
+                  role: true,
+                },
               },
             },
-          },
-          orderBy: {
-            stepOrder: 'asc',
+            orderBy: {
+              stepOrder: 'asc',
+            },
           },
         },
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    }).then((documents) =>
-      documents.map((document) => ({
-        ...document,
-        activeQueries: getActiveDocumentQueries(document.metadata),
-      })),
-    );
+        orderBy: {
+          createdAt: 'desc',
+        },
+      })
+      .then((documents) =>
+        documents.map((document) => ({
+          ...document,
+          activeQueries: getActiveDocumentQueries(document.metadata),
+        })),
+      );
   }
 
   // =========================

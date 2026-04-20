@@ -393,6 +393,10 @@ export class ApprovalService {
         documentId,
       );
 
+    await this.facultyLeaveWorkflow.notifyCurrentStepAuthority(
+      leaveAdjustedDocument.documentId,
+    );
+
     return {
       message:
         leaveAdjustedDocument.status === DocumentStatus.APPROVED

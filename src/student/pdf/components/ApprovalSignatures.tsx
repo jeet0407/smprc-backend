@@ -33,7 +33,7 @@ export const ApprovalSignatures = ({
             <PdfSignatureAnchor slotKey="associate_dean_signature" />
           </View>
           <Text style={styles.approvalText}>Recommended / Not Recommended</Text>
-          <Text style={styles.approvalName}>Dr. Shweta N. Shah</Text>
+          <Text style={styles.approvalName}>Dr. Manish Rathod</Text>
           <Text style={styles.approvalDesignation}>Associate Dean (SW)</Text>
         </View>
         <View style={styles.approvalBlock}>

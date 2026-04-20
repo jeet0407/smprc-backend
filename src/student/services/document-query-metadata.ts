@@ -5,6 +5,7 @@ export type DocumentQueryRecord = {
   message: string;
   stepOrder: number;
   stepName: string;
+  raisedByUserId?: string;
   raisedByName: string;
   raisedByRole: string;
   createdAt: string;

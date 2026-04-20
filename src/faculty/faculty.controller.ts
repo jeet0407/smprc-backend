@@ -57,6 +57,11 @@ export class FacultyController {
     return this.facultyService.getDocumentHistory(req.user!.id);
   }
 
+  @Get('documents/in-progress')
+  getInProgressDocuments(@Req() req: Express.Request) {
+    return this.facultyService.getInProgressDocuments(req.user!.id);
+  }
+
   // Get dashboard stats
   @Get('dashboard/stats')
   getDashboardStats(@Req() req: Express.Request) {
@@ -167,5 +172,14 @@ export class FacultyController {
     @Body() dto: QueryDocumentDto,
   ) {
     return this.queryService.raiseQuery(req.user!.id, documentId, dto.message);
+  }
+
+  @Patch('documents/:id/queries/:queryId/close')
+  closeDocumentQuery(
+    @Req() req: Request,
+    @Param('id') documentId: string,
+    @Param('queryId') queryId: string,
+  ) {
+    return this.queryService.closeQuery(req.user!.id, documentId, queryId);
   }
 }

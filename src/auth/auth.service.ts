@@ -163,7 +163,7 @@ export class AuthService {
     });
 
     const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${token}`;
-    console.log('📧 Reset link:', resetLink);
+    console.log('📧 Reset link:', resetLink); //FIXIT
 
     return this.email.sendPasswordResetEmail({
       to: email,

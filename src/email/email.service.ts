@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 import { Resend } from 'resend';
 
 export type PasswordResetEmailData = {
@@ -10,7 +11,8 @@ export type PasswordResetEmailData = {
 
 export type NewDocumentEmailData = {
   to: string;
-  facultyName: string;
+  recipientName: string;
+  recipientRole: UserRole;
   documentTitle: string;
   clubName: string;
   submittedBy: string;
@@ -68,13 +70,17 @@ export class EmailService {
   ): Promise<boolean> {
     const {
       to,
-      facultyName,
+      recipientName,
+      recipientRole,
       documentTitle,
       clubName,
       submittedBy,
       documentId,
     } = data;
-    const reviewLink = `${this.frontendUrl}/dashboard/faculty/documents/${documentId}`;
+    const reviewLink = `${this.frontendUrl}${this.getDashboardDocumentPath(
+      recipientRole,
+      documentId,
+    )}`;
 
     try {
       const { error } = await this.resend.emails.send({
@@ -82,7 +88,8 @@ export class EmailService {
         to,
         subject: `New Document Pending Review - ${documentTitle}`,
         html: this.getNewDocumentEmailTemplate(
-          facultyName,
+          recipientName,
+          this.getRoleDisplayName(recipientRole),
           documentTitle,
           clubName,
           submittedBy,
@@ -337,7 +344,8 @@ export class EmailService {
   }
 
   private getNewDocumentEmailTemplate(
-    facultyName: string,
+    recipientName: string,
+    recipientRoleLabel: string,
     documentTitle: string,
     clubName: string,
     submittedBy: string,
@@ -363,10 +371,10 @@ export class EmailService {
       <!-- Content -->
       <div style="padding: 40px 30px;">
         <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
-          Hello <strong>${facultyName}</strong>,
+          Hello <strong>${recipientName}</strong>,
         </p>
         <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
-          A new document has been assigned to you for review and approval.
+          A new document has been assigned to you for review and approval in your ${recipientRoleLabel} dashboard.
         </p>
         
         <div style="background-color: #f3f4f6; border-radius: 8px; padding: 20px; margin: 25px 0;">
@@ -747,5 +755,39 @@ export class EmailService {
 </body>
 </html>
     `;
+  }
+
+  private getDashboardDocumentPath(role: UserRole, documentId: string): string {
+    switch (role) {
+      case UserRole.FACULTY:
+        return `/dashboard/faculty/documents/${documentId}`;
+      case UserRole.OFFICE_CLERK:
+        return `/dashboard/office/office-clerk/documents/${documentId}`;
+      case UserRole.CHAIRMAN_F_SW:
+        return `/dashboard/office/chairman/documents/${documentId}`;
+      case UserRole.ASSOCIATE_DEAN_SW:
+        return `/dashboard/office/associate-dean/documents/${documentId}`;
+      case UserRole.DEAN_SW:
+        return `/dashboard/office/dean/documents/${documentId}`;
+      default:
+        return `/dashboard/student/documents/${documentId}`;
+    }
+  }
+
+  private getRoleDisplayName(role: UserRole): string {
+    switch (role) {
+      case UserRole.FACULTY:
+        return 'Faculty';
+      case UserRole.OFFICE_CLERK:
+        return 'Office Clerk';
+      case UserRole.CHAIRMAN_F_SW:
+        return 'Chairman F&SW';
+      case UserRole.ASSOCIATE_DEAN_SW:
+        return 'Associate Dean SW';
+      case UserRole.DEAN_SW:
+        return 'Dean SW';
+      default:
+        return 'Authority';
+    }
   }
 }

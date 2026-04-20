@@ -220,6 +220,53 @@ export class FacultyService {
     }));
   }
 
+  async getInProgressDocuments(facultyId: string) {
+    const steps = await this.prisma.documentFlowStep.findMany({
+      where: {
+        assignedRole: UserRole.FACULTY,
+        assignedUserId: facultyId,
+        status: StepStatus.APPROVED,
+        document: {
+          status: 'IN_PROGRESS',
+        },
+      },
+      include: {
+        document: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            currentStep: true,
+            pdfUrl: true,
+            metadata: true,
+            createdAt: true,
+            club: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        actedAt: 'desc',
+      },
+    });
+
+    return steps.map((step) => ({
+      stepId: step.id,
+      stepOrder: step.stepOrder,
+      status: step.status,
+      feedback: step.feedback,
+      actedAt: step.actedAt,
+      document: {
+        ...step.document,
+        activeQueries: getActiveDocumentQueries(step.document.metadata),
+      },
+    }));
+  }
+
   async getDashboardStats(facultyId: string) {
     const pendingSteps = await this.prisma.documentFlowStep.findMany({
       where: {
