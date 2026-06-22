@@ -58,11 +58,13 @@ export class EmailService {
   private readonly resend: Resend;
   private readonly from: string;
   private readonly frontendUrl: string;
+  private readonly svnitLogoUrl: string;
 
   constructor() {
     this.resend = new Resend(process.env.RESEND_API_KEY);
     this.from = process.env.EMAIL_FROM || 'onboarding@resend.dev';
     this.frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    this.svnitLogoUrl = process.env.SVNIT_LOGO_URL || 'https://res.cloudinary.com/dgjlnl7sh/image/upload/v1782049195/NIT_Surat_Logo.svg_ou4yvr.png';
   }
 
   async sendNewDocumentNotification(
@@ -512,62 +514,84 @@ export class EmailService {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reset Your Password</title>
+  <title>Password Reset Request - SAMPARK</title>
 </head>
-<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
-  <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
-    <div style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); overflow: hidden;">
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8f9fa;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+    <!-- Institutional Logo -->
+    <div style="text-align: center; margin-bottom: 30px;">
+      <img src="https://res.cloudinary.com/dgjlnl7sh/image/upload/v1782049195/NIT_Surat_Logo.svg_ou4yvr.png" alt="SVNIT Logo" style="width: 120px; height: auto; display: block; margin: 0 auto;">
+      <p style="color: #64748b; font-size: 12px; margin: 10px 0 0 0; letter-spacing: 0.5px;">Sardar Vallabhbhai National Institute of Technology</p>
+    </div>
+
+    <!-- Main Container -->
+    <div style="background-color: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden;">
       <!-- Header -->
-      <div style="background: linear-gradient(135deg, #ef4444 0%, #f97316 100%); padding: 40px 30px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: 700;">Password Reset</h1>
-        <p style="color: #fee2e2; margin: 10px 0 0 0; font-size: 16px;">SAMPARK Account Recovery</p>
+      <div style="background-color: #1e3a5f; padding: 40px 30px; text-align: center; border-bottom: 3px solid #0f172a;">
+        <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.3px;">Password Reset Request</h1>
+        <p style="color: #cbd5e1; margin: 8px 0 0 0; font-size: 14px;">SAMPARK Account Security</p>
       </div>
       
       <!-- Content -->
       <div style="padding: 40px 30px;">
-        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
-          Hello <strong>${name}</strong>,
+        <p style="color: #1e293b; font-size: 15px; line-height: 1.8; margin: 0 0 20px 0;">
+          Dear <strong>${name}</strong>,
         </p>
-        <p style="color: #374151; font-size: 16px; line-height: 1.6; margin: 0 0 20px 0;">
-          We received a request to reset your password. Click the button below to create a new password:
+        <p style="color: #334155; font-size: 15px; line-height: 1.8; margin: 0 0 25px 0;">
+          We have received a request to reset the password associated with your SAMPARK account. To proceed with the password reset, please click the button below or use the link provided.
         </p>
         
+        <!-- Action Button -->
         <div style="text-align: center; margin: 35px 0;">
-          <a href="${resetLink}" style="display: inline-block; background: linear-gradient(135deg, #ef4444 0%, #f97316 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 4px 14px rgba(239, 68, 68, 0.4);">
-            Reset Password
+          <a href="${resetLink}" style="display: inline-block; background-color: #1e3a5f; color: #ffffff; text-decoration: none; padding: 14px 36px; border-radius: 6px; font-weight: 600; font-size: 15px; letter-spacing: 0.3px; border: 2px solid #1e3a5f;">
+            Reset Your Password
           </a>
         </div>
         
-        <p style="color: #6b7280; font-size: 14px; line-height: 1.6; margin: 0 0 15px 0;">
-          Or copy and paste this link in your browser:
+        <!-- Link Section -->
+        <p style="color: #64748b; font-size: 13px; line-height: 1.6; margin: 0 0 12px 0; text-align: center;">
+          If the button does not work, copy and paste this link into your browser:
         </p>
-        <p style="color: #3b82f6; font-size: 14px; word-break: break-all; background-color: #f3f4f6; padding: 12px; border-radius: 6px; margin: 0 0 25px 0;">
+        <p style="color: #1e3a5f; font-size: 12px; word-break: break-all; background-color: #f1f5f9; padding: 14px 16px; border-radius: 4px; border-left: 3px solid #1e3a5f; margin: 0 0 30px 0; font-family: 'Courier New', monospace;">
           ${resetLink}
         </p>
-        
-        <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 0 8px 8px 0; margin: 25px 0;">
-          <p style="color: #92400e; font-size: 14px; margin: 0;">
-            <strong>⚠️ Important:</strong> This link will expire in 1 hour.
+
+        <!-- Security Notice -->
+        <div style="background-color: #f0f9ff; border-left: 4px solid #1e3a5f; padding: 16px; border-radius: 0 4px 4px 0; margin: 25px 0;">
+          <p style="color: #0c4a6e; font-size: 13px; line-height: 1.7; margin: 0;">
+            <strong>Security Notice:</strong> This password reset link will expire in 1 hour from the time this email was sent. If you did not request this password reset, please do not click the link. Your account password will remain unchanged.
           </p>
         </div>
-        
-        <div style="background-color: #f3f4f6; padding: 15px; border-radius: 8px;">
-          <p style="color: #6b7280; font-size: 14px; margin: 0;">
-            🔒 If you didn't request this password reset, you can safely ignore this email. Your password will remain unchanged.
+
+        <!-- Additional Security Information -->
+        <div style="background-color: #f8fafc; padding: 16px; border-radius: 4px; margin: 20px 0;">
+          <p style="color: #475569; font-size: 13px; line-height: 1.7; margin: 0;">
+            <strong>Important:</strong> SAMPARK will never ask you to confirm your password or provide account details via email. Please do not share this reset link with anyone else.
           </p>
         </div>
       </div>
       
-      <!-- Footer -->
-      <div style="background-color: #f9fafb; padding: 25px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
-        <p style="color: #9ca3af; font-size: 13px; margin: 0;">
-          This is an automated message from SAMPARK.
+      <!-- Footer with IT Support Information -->
+      <div style="background-color: #f1f5f9; padding: 25px 30px; text-align: center; border-top: 1px solid #e2e8f0;">
+        <p style="color: #475569; font-size: 12px; line-height: 1.6; margin: 0 0 12px 0;">
+          <strong>Need assistance?</strong> Contact the SVNIT IT Helpdesk
         </p>
-        <p style="color: #9ca3af; font-size: 13px; margin: 10px 0 0 0;">
-          © ${new Date().getFullYear()} SAMPARK. All rights reserved.
+        <p style="color: #64748b; font-size: 12px; margin: 0 0 14px 0;">
+          Email: <span style="color: #1e3a5f; font-weight: 600;">itsupport@svnit.ac.in</span>
+        </p>
+        <p style="color: #94a3b8; font-size: 11px; line-height: 1.6; margin: 0;">
+          If you did not request this password reset, please contact the IT Helpdesk immediately to secure your account.
+        </p>
+        <p style="color: #cbd5e1; font-size: 11px; margin: 12px 0 0 0;">
+          &copy; ${new Date().getFullYear()} Sardar Vallabhbhai National Institute of Technology. All rights reserved.
         </p>
       </div>
     </div>
+
+    <!-- Disclaimer -->
+    <p style="color: #94a3b8; font-size: 11px; text-align: center; margin-top: 20px; line-height: 1.6;">
+      This is an automated security notification from SAMPARK. Please do not reply to this email.
+    </p>
   </div>
 </body>
 </html>
